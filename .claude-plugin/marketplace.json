@@ -1,0 +1,11 @@
+{
+  "name": "figure-library-skill",
+  "owner": { "name": "hudson-lulu" },
+  "plugins": [
+    {
+      "name": "figure-library",
+      "source": "./",
+      "description": "本地科研图库：收集并鉴赏文献图，画图前先挑样式，确认后再用自己的数据画。"
+    }
+  ]
+}
