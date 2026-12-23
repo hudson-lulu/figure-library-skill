@@ -1,0 +1,7 @@
+.DS_Store
+
+# 图库数据只留在本地：论文图和 PDF 多有版权，不要提交
+/figure-library/
+inbox/
+entries/
+*.pdf
