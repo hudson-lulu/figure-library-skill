@@ -9,7 +9,7 @@
 import sys
 import numpy as np
 from matplotlib.colors import LinearSegmentedColormap, ListedColormap
-from matplotlib.patches import Circle, Ellipse, PathPatch, Polygon, Rectangle
+from matplotlib.patches import Circle, Ellipse, PathPatch, Polygon, Rectangle, Wedge
 from matplotlib.path import Path as Curve
 from kit import Canvas, dot, fit, plt, pt
 
@@ -99,6 +99,134 @@ def rank(ax, names, score, cmap, size, ink="#4D4D4D", lw=None, grid=True):
     if grid:
         ax.grid(color="#E9E9E9", lw=pt(1.3)); ax.set_axisbelow(True)
     bare(ax)
+
+
+# ---------- 分组比较与时间过程 ----------
+def bracket(ax, x0, x1, y, text, size, lw, gap=0, va="bottom"):
+    """两组之间的比较线，文字在线上方；坐标随所在坐标区"""
+    ax.plot([x0, x1], [y, y], color="black", lw=lw, solid_capstyle="butt", clip_on=False)
+    ax.text((x0 + x1) / 2, y + gap, text, fontsize=size, ha="center", va=va, clip_on=False)
+
+
+@part(问题="几组的水平差多少、个体离散如何", 数据="每组一串原始值；组的颜色和空心标记形状；要标的比较 (i, j, 高度, 文字)",
+      编码="空心柱给均值、误差线给标准差、空心点给每个个体；组别用颜色和形状双重编码，黑白打印也分得开", 别用="每组超过约 30 个点（改箱线或小提琴）", 出处="kim2026-f6")
+def bardots(ax, groups, colors, markers, size, sig=(), lw=None, ms=6.5, width=.64, seed=0, gap=0):
+    lw = pt(2.6) if lw is None else lw; rng = np.random.default_rng(seed)
+    for i, (v, c, m) in enumerate(zip(groups, colors, markers)):
+        v = np.asarray(v, float); mean, sd = v.mean(), v.std(ddof=1)
+        ax.bar(i, mean, width, fc="none", ec=c, lw=lw)
+        ax.errorbar(i, mean, sd, color=c, lw=lw * .8, capsize=pt(width * 14), capthick=lw * .8, zorder=3)
+        x = i + rng.permutation(np.linspace(-.24, .24, len(v)))
+        ax.scatter(x, v, s=dot(ms * 1.6), marker=m, fc="none", ec=c, lw=lw * .65, zorder=4, clip_on=False)
+    for i, j, y, t in sig:
+        bracket(ax, i, j, y, t, size, lw, gap)
+
+
+@part(问题="每一组加了哪些处理", 数据="行名和每组的 +/−", 编码="组名换成加减号矩阵，因子设计一眼可读，横轴不用写长组名", 别用="组之间不是因子组合时", 出处="kim2026-f6, deng2026-f5")
+def signs(ax, xs, ys, names, table, size, name_x, **font):
+    """画布坐标。table[行][组] 为真写 +，否则写 −"""
+    for y, name, row in zip(ys, names, table):
+        ax.text(name_x, y, name, fontsize=size, ha="center", va="center", linespacing=1.05, **font)
+        for x, v in zip(xs, row):
+            ax.text(x, y, "+" if v else "−", fontsize=size * 1.15, ha="center", va="center", **font)
+
+
+@part(问题="几组随时间怎么长、从何时分开", 数据="x 位置；每组 (均值, 标准误, 颜色, 标记)", 编码="线给趋势、点给取样时刻、误差线给标准误；处理时刻用向下箭头标在曲线上方",
+      别用="组数超过约 6 个（改分面）", 出处="ji2026-f1")
+def growth(ax, x, series, lw=None, ms=8, cap=7):
+    lw = pt(2.6) if lw is None else lw; ax.patch.set_visible(False)     # 底色透明，图例和箭头画在画布上时不被盖住
+    for mean, sem, c, m in series:
+        ax.errorbar(x, mean, sem, color=c, lw=lw, marker=m, ms=pt(ms), markeredgecolor="none", capsize=pt(cap), capthick=lw, elinewidth=lw, clip_on=False)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+
+
+@part(问题="各组何时给药照射、哪些天监测、哪天取材", 数据="时间点 (x, 标签, 类型)：done 实心、watch 空心、test 强调色；事件 (x, 文字)",
+      编码="点的实心与空心区分干预日和仅监测日；长间隔用 // 断开；下方大括号概括整段在做什么", 别用="需要真实时间比例时", 出处="deng2026-f5")
+def dot_timeline(ax, y, x0, x1, points, size, gap=None, events=(), brace=None, lw=None, r=13, accent="#C65A3C", event_top=62):
+    """画布坐标，y 向下。gap=(左端, 右端) 为断口；brace=(x左, x右, 文字)"""
+    lw = pt(4) if lw is None else lw
+    for a, b in (((x0, gap[0]), (gap[1], x1 - 22)) if gap else ((x0, x1 - 22),)):
+        ax.plot([a, b], [y, y], color="black", lw=lw, solid_capstyle="butt")
+    ax.add_patch(Polygon([(x1 - 24, y - 9), (x1, y), (x1 - 24, y + 9)], fc="black", lw=0))
+    if gap:
+        ax.text(sum(gap) / 2, y + 1, "//", fontsize=size, ha="center", va="center")
+    for x, label, kind in points:
+        fc, ec = {"done": ("black", "black"), "watch": ("white", "#A6A6A6"), "test": (accent, accent)}[kind]
+        ax.add_patch(Circle((x, y), r - (3 if kind == "watch" else 0), fc=fc, ec=ec, lw=pt(6 if kind == "watch" else 1), zorder=3))
+        ax.text(x, y + 2.9 * r, label, fontsize=size, ha="center", va="center")
+    for x, text in events:
+        ax.plot([x, x], [y - event_top - 45, y - r - 20], color="black", lw=lw)
+        ax.add_patch(Polygon([(x - 11, y - r - 24), (x + 11, y - r - 24), (x, y - r - 3)], fc="black", lw=0))
+        ax.text(x, y - event_top - 62, text, fontsize=size, ha="center", va="center")
+    if brace:
+        a, b, text = brace; top, mid, m = y + 4.1 * r, y + 5.3 * r, (a + b) / 2
+        path = [(a, top), (a, mid), (a, mid), (a + 14, mid), (m - 12, mid), (m, mid), (m, mid + 14), (m, mid), (m + 12, mid), (b - 14, mid), (b, mid), (b, mid), (b, top)]
+        codes = [1, 3, 3, 2, 2, 3, 3, 3, 3, 2, 3, 3, 2]
+        ax.add_patch(PathPatch(Curve(path, codes), fc="none", ec="#A6A6A6", lw=pt(4)))
+        ax.text(m, mid + 36, text, fontsize=size, ha="center", va="center")
+
+
+def radiation(ax, x, y, r=18, disk="#F4C84A", ink="#222222"):
+    """电离辐射标志"""
+    ax.add_patch(Circle((x, y), r, fc=disk, ec=ink, lw=pt(1.5), zorder=4))
+    for t in (30, 150, 270):
+        ax.add_patch(Wedge((x, y), r * .82, t - 30, t + 30, fc=ink, lw=0, zorder=5))
+    ax.add_patch(Circle((x, y), r * .24, fc=disk, lw=0, zorder=6)); ax.add_patch(Circle((x, y), r * .13, fc=ink, lw=0, zorder=7))
+
+
+@part(问题="多个条件在几类通路上整体偏高还是偏低", 数据="k×n 矩阵（k 圈 = 指标，n 个扇区 = 条件）和扇区名", 编码="圆环省横向空间，缺口处放圈的图例；相似条件用树状图排在一起，颜色以 0 为中点",
+      别用="需要比较不同圈的精确大小（外圈面积天然更大），或条件少于约 12 个", 出处="chen2026-f1")
+def ring_heat(ax, M, cmap, norm, center, r0, r1, labels, size, gap=45, ann=(), tree=True, label_pad=3, **font):
+    """画布坐标，y 向下；从正右方起顺时针排，缺口 gap 度留在右上"""
+    M = np.asarray(M, float); k, n = M.shape; cx, cy = center; step = (360 - gap) / n; h = (r1 - r0) / k; cmap = plt.get_cmap(cmap)
+    for i in range(k):                                   # 第 0 行在最外圈
+        for j in range(n):
+            ax.add_patch(Wedge(center, r1 - i * h, j * step, (j + 1) * step, width=h, fc=cmap(norm(M[i, j])), ec="none"))
+    for j, s in enumerate(labels):
+        t = (j + .5) * step; c, q = np.cos(np.deg2rad(t)), np.sin(np.deg2rad(t))
+        left = 90 < t % 360 < 270
+        ax.text(cx + (r1 + label_pad) * c, cy + (r1 + label_pad) * q, s, fontsize=size, rotation=180 - t if left else -t,
+                rotation_mode="anchor", ha="right" if left else "left", va="center", **font)
+    for i, col in enumerate(ann):                        # 缺口起点处的小色条，对应每一圈
+        ax.add_patch(Wedge(center, r1 - i * h - h * .12, 360 - gap + .6, 360 - gap + 4.2, width=h * .76, fc=col, lw=0))
+    if tree:
+        order, merges = cluster(M.T)
+        pos = {j: (np.deg2rad((j + .5) * step), 0.) for j in range(n)}; top = merges[-1][2] or 1
+        for new, (p, q, d) in enumerate(merges, n):
+            (tp, rp), (tq, rq) = pos[p], pos[q]; rr = (d / top) ** .5
+            R = lambda v: r0 - 2 - r0 * .36 * v
+            arc = np.linspace(tp, tq, 30)
+            ax.plot(cx + np.r_[R(rp) * np.cos(tp), R(rr) * np.cos(arc), R(rq) * np.cos(tq)],
+                    cy + np.r_[R(rp) * np.sin(tp), R(rr) * np.sin(arc), R(rq) * np.sin(tq)], color="#555555", lw=pt(.5))
+            pos[new] = ((tp + tq) / 2, rr)
+        return order
+
+
+def cluster(X):
+    """平均连接层次聚类（不依赖 scipy）。返回 (叶子顺序, [(左, 右, 距离)])；新节点编号从 len(X) 起"""
+    X = np.asarray(X, float); n = len(X); active = {i: [i] for i in range(n)}; merges = []
+    D = np.sqrt(((X[:, None] - X[None]) ** 2).sum(-1))
+    while len(active) > 1:
+        ids = list(active)
+        d, p, q = min((D[np.ix_(active[p], active[q])].mean(), p, q) for i, p in enumerate(ids) for q in ids[i + 1:])
+        merges.append((p, q, d)); active[n + len(merges) - 1] = active.pop(p) + active.pop(q)
+    return next(iter(active.values())), merges
+
+
+@part(问题="几组里哪些功能的基因变了", 数据="点的 x、y、直径（像素）和颜色值；分类框的边界与类名", 编码="同一功能的基因用竖线框在一起并写类名，点大小表示表达比例、颜色表示高低；要讲的基因名标红",
+      别用="组数很多（改热图）", 出处="zhu2026-f3")
+def framed_dots(ax, xs, ys, D, V, cmap, lo, hi, box, dividers, titles, title_y, size, lw=None):
+    """画布坐标。D、V 为 len(ys)×len(xs)；box=(x0,y0,x1,y1)；titles=[(中心x, 类名)]"""
+    lw = pt(2.2) if lw is None else lw; x0, y0, x1, y1 = box; cmap = plt.get_cmap(cmap)
+    ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, fc="none", ec="black", lw=lw))
+    for x in dividers:
+        ax.plot([x, x], [y0, y1], color="black", lw=lw)
+    for i, y in enumerate(ys):
+        for j, x in enumerate(xs):
+            ax.add_patch(Circle((x, y), D[i][j] / 2, fc=cmap((V[i][j] - lo) / (hi - lo)), ec="none"))
+    for x, t in titles:
+        ax.text(x, title_y, t, fontsize=size, ha="center", va="center")
 
 
 # ---------- 画布上的图 ----------
@@ -200,7 +328,7 @@ def mouse(ax, x, y):
 def demo(folder):
     """换一套和原论文无关的数据与尺寸，把模块拼成一张新图"""
     from pathlib import Path
-    rng = np.random.default_rng(7); c = Canvas((0, 0, 1600, 1130)); f = c.full(); S, B = pt(20), pt(24)
+    rng = np.random.default_rng(7); c = Canvas((0, 0, 1600, 2060)); f = c.full(); S, B = pt(20), pt(24)
     CT, IR = "#2FAAA9", "#E16D69"; head = lambda x, y, s: f.text(x, y, s, fontsize=B, fontweight="bold", va="center")
     head(20, 28, "a  Design (timeline)")
     for y, name, segs in ((120, "Sham", [(1500, CT, "28 d", "arrow")]), (215, "Irradiated", [(420, IR, "Day 0"), (1080, "#F3C494", "14 d", "break"), (1500, CT, "14 d", "arrow")])):
@@ -227,6 +355,15 @@ def demo(folder):
     genes = "COL1A1 COL3A1 TGFB1 ACTA2 FN1 SPP1 IL6 CXCL12 POSTN VIM MMP9 TIMP1 PDGFRA DCN LUM CD68 KRT14 VEGFA".split(); h = np.linspace(1, .2, len(genes))
     a = c.ax(930, 710, 1180, 1070); rank(a, genes[:9], 2 * h[:9], ramp("#5993C2", "#AF8598", "#E74545"), S); a.tick_params(labelsize=S)
     ring(f, genes, np.outer(h, h) * rng.uniform(.6, 1.2, (len(h),) * 2), (1405, 890), 145, ramp("#FEEAE3", "#EE6A50", "#9E1B1E"), pt(15), (.8, 3), tries=500)
+    head(20, 1150, "f  Groups (bardots, signs, growth)")
+    a = c.ax(170, 1190, 470, 1430); bardots(a, [rng.normal(m, 1, 7) for m in (5, 6, 11, 8)], ["black", "#1B6B2F", "#E0261B", "#6A1B9A"], "os^v", S, [(0, 2, 13.5, "< 0.001")]); a.set(xlim=(-.6, 3.6), ylim=(0, 16), xticks=[]); a.tick_params(labelsize=S)
+    signs(f, [208, 283, 358, 433], [1460, 1495], ["IR", "Drug"], [[0, 0, 1, 1], [0, 1, 0, 1]], S, 110)
+    a = c.ax(580, 1190, 850, 1430); growth(a, range(6), [(np.linspace(100, t, 6), np.linspace(5, 60, 6), col, m) for t, col, m in ((900, "black", "o"), (600, "#1F4FD8", "^"), (300, "#F39C12", "v"))]); a.tick_params(labelsize=S)
+    dot_timeline(f, 1330, 900, 1560, [(940, "0", "done"), (1040, "1", "done"), (1140, "2", "watch"), (1240, "3", "watch"), (1480, "30", "test")], S, gap=(1300, 1400), events=[(940, "IR"), (1040, "Drug")], brace=(940, 1480, "Monitoring"))
+    radiation(f, 985, 1270)
+    head(20, 1560, "g  Circular heatmap (ring_heat)")
+    V = rng.normal(0, 1, (3, 20)); ring_heat(f, V, ramp("#23306F", "#FFFFFF", "#D9534F"), plt.Normalize(-2.5, 2.5), (330, 1800), 90, 170, [f"Cond {k + 1}" for k in range(20)], pt(14), ann=["#8DB580", "#CFC24E", "#5A9BB5"])
+    framed_dots(f, [760 + 40 * k for k in range(10)], [1880, 1960], rng.uniform(10, 34, (2, 10)), rng.random((2, 10)), ramp("#D9D9D9", "#B2182B"), 0, 1, (735, 1840, 1145, 2000), [940], [(840, "Migration"), (1040, "Adhesion")], 1815, S)
     c.export(Path(folder) / "模块总览", "示例数据")
 
 

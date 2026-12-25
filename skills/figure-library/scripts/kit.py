@@ -107,19 +107,19 @@ class Canvas:
             bad += [f"重叠：{s} × {s2}" for s2, q in box[i + 1:] if _hit(p, q)]
         return bad
 
-    def export(self, path, label=None):
+    def export(self, path, label=None, dpr=2):
         """导出 path.png 和 path.pdf；label 用于标注“示例数据”，画真实数据时留空"""
         path, bad = Path(path), self.lint()
         if label:
-            self.fig.text(1 - 3 / self.w, 3 / self.H, label, ha="right", va="bottom", fontsize=4.5, color="#888888", family=CJK)
-        self.fig.savefig(f"{path}.png", dpi=PPI * 2, facecolor="white")
+            self.fig.text(1 - 3 / self.w, 3 / self.H, label, ha="right", va="bottom", fontsize=min(4.5, max(2.2, pt(self.w) / 80)), color="#888888", family=CJK)
+        self.fig.savefig(f"{path}.png", dpi=PPI * dpr, facecolor="white")
         self.fig.savefig(f"{path}.pdf", facecolor="white")
         print(f"{path.parent.name}/{path.name}：" + ("文字检查通过" if not bad else f"文字问题 {len(bad)} 处\n  " + "\n  ".join(bad)))
 
-    def save(self, script, label="示例数据"):
-        """复刻图专用：存进条目并生成对比图"""
+    def save(self, script, label="示例数据", dpr=2):
+        """复刻图专用：存进条目并生成对比图。原图分辨率很低时把 dpr 调到 4–6，复刻图才不发糊"""
         entry = Path(script).resolve().parent.parent
-        self.export(entry / "replica", label)
+        self.export(entry / "replica", label, dpr)
         compare(entry, self.box)
 
 
@@ -162,7 +162,9 @@ def zoom(id_, x0, y0, x1, y1):
     code = (e / "code" / "replica.py").read_text("utf-8") if (e / "code" / "replica.py").exists() else ""
     if "Canvas((" in code:
         bx, by = [int(s) for s in code.split("Canvas((")[1].split(")")[0].split(",")][:2]
-        ims.append(Image.open(e / "replica.png").convert("RGB").crop([2 * n for n in (x0 - bx, y0 - by, x1 - bx, y1 - by)]))
+        rep = Image.open(e / "replica.png").convert("RGB")
+        q = rep.width / (int(code.split("Canvas((")[1].split(")")[0].split(",")[2]) - bx)     # 复刻图相对原图的放大倍数
+        ims.append(rep.crop([round(q * n) for n in (x0 - bx, y0 - by, x1 - bx, y1 - by)]))
     ims = [i.resize(((x1 - x0) * k, (y1 - y0) * k), Image.LANCZOS) for i in ims]
     out = Image.new("RGB", (ims[0].width, sum(i.height + 12 for i in ims)), "#FF00AA")
     for n, i in enumerate(ims):
