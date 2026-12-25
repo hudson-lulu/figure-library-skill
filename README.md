@@ -41,6 +41,12 @@ figure-library/
 
 通用画法在 [parts.py](skills/figure-library/scripts/parts.py)：每个模块都写明回答什么问题、要什么数据、为什么这样编码、什么时候别用。运行 `parts.py list` 查看，`parts.py demo 目录` 试画。
 
+常见图型（生存曲线、柱图、生长曲线、点图、圆环热图）在 [charts.py](skills/figure-library/scripts/charts.py)：规则固定，画法用样式改，说明见 [charts.md](skills/figure-library/references/charts.md)。
+
+自绘矢量插画（小鼠、采血管、注射器）在 [art/](skills/figure-library/scripts/art)，可直接拖进 PowerPoint，随仓库按 MIT 许可使用。
+
+![小鼠剖视](skills/figure-library/scripts/art/mouse_anatomy.svg)
+
 卡片写成什么样，见 [examples/card.md](examples/card.md)。
 
 ## 使用前请知道
