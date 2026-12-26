@@ -273,6 +273,32 @@ def timeline(ax, y, x0, segs, size, h=16, lw=None):
         x0 = x1
 
 
+@part(问题="几种给药方案各从哪天开始、打几次、和造模时段怎样对应", 数据="X：天数换成横坐标的函数；每组给药日；造模时段 (起, 止, 文字, 底色, 边色)",
+      编码="所有组共用最下面一条真实比例的天数轴，竖着看就能对上造模时段；一个三角 = 一次给药；开始晚的组整行右移，省掉文字说明", 别用="间隔悬殊到真实比例放不下时（用 timeline 的断口）", 出处="zhao2026-f6")
+def dose_rows(ax, X, rows, lw=None, tick=9, tri=(11, 12), gap=5):
+    """画布坐标。rows = [(基线 y, 给药日列表, 三角颜色)]"""
+    lw = pt(1.8) if lw is None else lw
+    for y, days, col in rows:
+        x = [X(d) for d in days]
+        ax.plot([min(x), max(x)], [y, y], color="black", lw=lw, solid_capstyle="projecting")
+        for q in x:
+            ax.plot([q, q], [y - tick, y], color="black", lw=lw, solid_capstyle="butt")
+            b = y - tick - gap
+            ax.add_patch(Polygon([(q - tri[0] / 2, b - tri[1]), (q + tri[0] / 2, b - tri[1]), (q, b)], fc=col, lw=0))
+
+
+def phase_axis(ax, X, y, phases, days, size, h=17, tick=9, lw=None, edge_lw=None):
+    """dose_rows 配套的共用天数轴：y 是轴线，刻度朝上，时段色块贴在轴线下方。时段必须首尾相接"""
+    lw = pt(1.8) if lw is None else lw; edge_lw = lw if edge_lw is None else edge_lw
+    assert all(a[1] == b[0] for a, b in zip(phases, phases[1:])), "时段没有首尾相接"
+    for d0, d1, text, fc, ec in sorted(phases, key=lambda p: p[4] != "black"):
+        ax.add_patch(Rectangle((X(d0), y), X(d1) - X(d0), h, fc=fc, ec=ec, lw=edge_lw, zorder=2 + (ec != "black") * .1))
+        ax.text((X(d0) + X(d1)) / 2, y + h / 2, text, fontsize=size, ha="center", va="center_baseline", zorder=4)
+    ax.plot([X(phases[0][0]), X(phases[-1][1])], [y, y], color="black", lw=lw * 1.3, zorder=3)
+    for d in days:
+        ax.plot([X(d)] * 2, [y - tick, y], color="black", lw=lw, zorder=3); ax.text(X(d), y - tick - 13, f"{d}", fontsize=size, ha="center", va="center")
+
+
 @part(问题="颜色对应多少", 数据="色带、范围、刻度", 编码="刻度画在色标内侧，省位置；范围必须和热图用同一组 vmin/vmax", 别用="颜色只表示类别时（用 swatches）", 出处="quan2026-f2, vilarrasa2026-f2, liu2026-f3")
 def colorbar(ax, box, cmap, lo, hi, ticks, labels, size, ink="black", tick=None, dx=9, horizontal=False, **font):
     x0, y0, x1, y1 = box; lim = ax.get_xlim(), ax.get_ylim(); g = np.linspace(lo, hi, 300)
@@ -364,6 +390,8 @@ def demo(folder):
     head(20, 1560, "g  Circular heatmap (ring_heat)")
     V = rng.normal(0, 1, (3, 20)); ring_heat(f, V, ramp("#23306F", "#FFFFFF", "#D9534F"), plt.Normalize(-2.5, 2.5), (330, 1800), 90, 170, [f"Cond {k + 1}" for k in range(20)], pt(14), ann=["#8DB580", "#CFC24E", "#5A9BB5"])
     framed_dots(f, [760 + 40 * k for k in range(10)], [1880, 1960], rng.uniform(10, 34, (2, 10)), rng.random((2, 10)), ramp("#D9D9D9", "#B2182B"), 0, 1, (735, 1840, 1145, 2000), [940], [(840, "Migration"), (1040, "Adhesion")], 1815, S)
+    X = lambda d: 1270 + 9 * d
+    dose_rows(f, X, [(1800, range(0, 29, 7), IR), (1860, range(14, 29, 7), CT)], tri=(14, 15)); phase_axis(f, X, 1940, [(0, 7, "IR", "#FBE3DF", IR), (7, 28, "Recovery", "white", "black")], (0, 7, 14, 28), S, h=26)
     c.export(Path(folder) / "模块总览", "示例数据")
 
 

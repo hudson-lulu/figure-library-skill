@@ -41,8 +41,13 @@ def _curve(d, k, off, flip, w):
     return Curve(verts, codes)
 
 
-def draw(ax, name, x, y, width=None, height=None, flip=False, zorder=3, angle=0):
-    """ax 须是画布坐标（y 向下、横纵同尺度）。width 或 height 给一个即可，单位是画布像素"""
+# 黑毛小鼠（C57BL/6）：只换毛色、阴影和轮廓，皮肤和尾巴不变
+BLACK_COAT = {"#F1EDE8": "#4A4644", "#D8D0C8": "#2F2C2B", "#FBF9F6": "#6B6663", "#7D7069": "#1E1B1A", "#8E2F38": "#0E0C0C", "#5E1F26": "#000000", "#D9827F": "#8A5F5C"}
+
+
+def draw(ax, name, x, y, width=None, height=None, flip=False, zorder=3, angle=0, recolor=None):
+    """ax 须是画布坐标（y 向下、横纵同尺度）。width 或 height 给一个即可，单位是画布像素。recolor = {原色: 新色}，黑鼠用 BLACK_COAT"""
+    swap = lambda v: (recolor or {}).get(v, v)
     (w, h), items = load(name)
     k = width / w if width else height / h
     off = np.array([x - w * k / 2, y - h * k / 2])
@@ -51,8 +56,8 @@ def draw(ax, name, x, y, width=None, height=None, flip=False, zorder=3, angle=0)
         c = _curve(s["d"], k, off, flip, w)
         if angle:
             c = Curve((c.vertices - (x, y)) @ R.T + (x, y), c.codes)
-        ec = s.get("stroke", "none")
-        ax.add_patch(PathPatch(c, fc=s.get("fill", "none"), ec=ec, lw=pt(float(s.get("stroke-width", 0)) * k) if ec != "none" else 0,
+        ec = swap(s.get("stroke", "none"))
+        ax.add_patch(PathPatch(c, fc=swap(s.get("fill", "none")), ec=ec, lw=pt(float(s.get("stroke-width", 0)) * k) if ec != "none" else 0,
                                alpha=float(s.get("opacity", 1)), capstyle="round", joinstyle="round", zorder=zorder + i * 1e-3))
 
 

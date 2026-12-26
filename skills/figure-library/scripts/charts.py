@@ -1,16 +1,17 @@
 """通用图型：传数据进来，图里的量按图型本身的规则算出来；各论文的画法差别放在样式里改。
 
-  from charts import style, survival, median_bars, bar_points, growth_curves, bubble, circular_heat
+  from charts import style, survival, median_bars, bar_points, growth_curves, bubble, circular_heat, upset, paired_change, coverage, wound_overlay
   st = style("prism", palette=["#000000", "#D62728"], lw=1.2)
   medians = survival(ax, {"IR": (天数, 是否死亡), "IR+药": (天数, 是否死亡)}, st)
 
-  python charts.py 输出文件夹      用模拟数据把每种图按两套样式各画一遍，并核对计算
+  python charts.py 输出文件夹      用模拟数据把每种图按三套样式各画一遍，并核对计算
 规则说明见技能的 references/charts.md。本模块不做统计检验，p 值由调用者给。
 """
 import sys
 import numpy as np
 from matplotlib.colors import TwoSlopeNorm
 from matplotlib.patches import Arc
+from matplotlib.ticker import MaxNLocator
 from kit import Canvas, plt, pt
 from parts import ramp, ring_heat
 
@@ -193,7 +194,97 @@ def circular_heat(ax, M, labels, st, center, radius, ring=None, colors=(), gap=5
 
 
 # ---------- 演示与自检 ----------
+# ---------- 集合、双组学、轨道、创面 ----------
+def intersections(sets):
+    """{集合名: 元素集合} → {成员组合（元组）: 只属于这一组合的元素数}。各组合互不重叠，相加等于并集大小"""
+    names = list(sets); out = {}
+    for e in set().union(*sets.values()):
+        k = tuple(n for n in names if e in sets[n]); out[k] = out.get(k, 0) + 1
+    return out
+
+
+def upset(ax_bar, ax_dot, ax_set, sets, st, ink="#3A3A3A", off="#E8E8E8", set_color="#5CB2E0", width=.6, dot_ms=8, link=2.0, scale=1000, pad=0, label_dx=0):
+    """UpSet：上 = 各交集大小（从大到小），中 = 成员点阵，左 = 每个集合总数。柱高、数字和点阵都由 sets 算出。
+    数字比柱距宽、压到左边高柱时，用 label_dx 整体右移（单位：柱距）"""
+    n = list(sets); inter = sorted(intersections(sets).items(), key=lambda t: (-t[1], len(t[0])))
+    v = [c for _, c in inter]; x = np.arange(len(v))
+    ax_bar.bar(x, v, width, color=ink)
+    for i, c in enumerate(v):
+        ax_bar.text(i + label_dx, c + max(v) * .035, f"{c}", fontsize=st["font"], ha="center", va="bottom")
+    ax_bar.set(xlim=(-1 + pad, len(v)), ylim=(0, max(v) * 1.16), xticks=[])
+    for i, (k, _) in enumerate(inter):
+        on = [n.index(s) for s in k]; rest = [j for j in range(len(n)) if j not in on]
+        ax_dot.plot([i] * len(rest), rest, "o", color=off, ms=dot_ms, mew=0)
+        ax_dot.plot([i, i], [min(on), max(on)], color=ink, lw=link); ax_dot.plot([i] * len(on), on, "o", color=ink, ms=dot_ms, mew=0)
+    ax_dot.set(xlim=(-1 + pad, len(v)), ylim=(len(n) - .5, -.5), xticks=[]); ax_dot.set_yticks([]); ax_dot.axis("off")
+    ax_set.barh(range(len(n)), [len(sets[s]) / scale for s in n], .42, color=set_color)
+    ax_set.set(ylim=(len(n) - .5, -.5), yticks=[]); ax_set.invert_xaxis()
+    for a, keep in ((ax_bar, ("left", "bottom")), (ax_set, ("bottom",))):
+        a.tick_params(labelsize=st["font"], width=st["lw"], length=3)
+        for side, s in a.spines.items():
+            s.set_visible(side in keep); s.set_linewidth(st["lw"])
+    return inter
+
+
+def paired_change(ax, ax_top, ax_right, x, y, cls, st, colors, lim, bins, cut=None, size=1.2, rest=None):
+    """两种倍数变化的散点 + 上、右边缘直方图。cls = 每点类别，colors = {类别: 颜色}（先画的在下，rest 类垫底）。
+    边缘直方图与散点同轴、同一批点，按类别堆叠，每层之和等于该类点数"""
+    x, y, cls = np.asarray(x, float), np.asarray(y, float), np.asarray(cls)
+    order = ([rest] if rest else []) + [k for k in colors if k != rest]
+    for k in order:
+        ax.scatter(x[cls == k], y[cls == k], s=size, c=colors[k], lw=0, rasterized=True)
+    if cut:
+        for q in (-cut, cut):
+            ax.axvline(q, color="#777777", lw=st["lw"], ls=(0, (6, 4)), zorder=0); ax.axhline(q, color="#777777", lw=st["lw"], ls=(0, (6, 4)), zorder=0)
+    ax.set(xlim=lim, ylim=lim)
+    for a, v, horizontal in ((ax_top, x, False), (ax_right, y, True)):
+        base = np.zeros(len(bins) - 1)
+        for k in order[1:] + order[:1] if rest else order:
+            h = np.histogram(v[cls == k], bins)[0]; w = np.diff(bins); mid = bins[:-1] + w / 2
+            (a.barh(mid, h, w, left=base, fc=colors[k], ec="black", lw=st["lw"] * .8) if horizontal else a.bar(mid, h, w, bottom=base, fc=colors[k], ec="black", lw=st["lw"] * .8))
+            base = base + h
+        assert base.sum() == ((v >= bins[0]) & (v <= bins[-1])).sum()
+        a.set_ylim(lim) if horizontal else a.set_xlim(lim)
+    for a in (ax, ax_top, ax_right):
+        a.tick_params(labelsize=st["font"], width=st["lw"], length=3, pad=2); a.patch.set_visible(False)
+        for s in a.spines.values():
+            s.set_linewidth(st["lw"])
+
+
+def coverage(axes, pos, signals, colors, st, regions=(), top=None, label_xy=(.013, .66)):
+    """基因组覆盖度轨道：每组一行，所有行共用同一个纵轴上限（否则峰高不能互相比较）；regions = [(起, 止, 颜色)] 竖贯所有行。
+    位置必须是同一条染色体上的碱基坐标。返回共用的上限"""
+    top = max(np.max(v) for v in signals.values()) if top is None else top
+    assert all(np.max(v) <= top * 1.0001 for v in signals.values()), "有轨道超出共用上限，会被截断"
+    for i, (a, (name, v), c) in enumerate(zip(axes, signals.items(), colors)):
+        for r0, r1, rc in regions:
+            a.axvspan(r0, r1, fc=rc, lw=0, zorder=0)
+        a.fill_between(pos, v, color=c, lw=0, zorder=2)
+        a.set(xlim=(pos[0], pos[-1]), ylim=(0, top), yticks=[]); a.text(*label_xy, name, transform=a.transAxes, fontsize=st["font"], va="center", zorder=5)
+        last = i == len(signals) - 1
+        a.tick_params(labelsize=st["font"], width=st["lw"], length=3 if last else 0, labelbottom=last, pad=2); a.patch.set_visible(False)
+        a.xaxis.set_major_locator(MaxNLocator(5)); a.xaxis.set_major_formatter(lambda v, _: f"{v:,.0f}")
+        for s in a.spines.values():
+            s.set_linewidth(st["lw"]); s.set_zorder(4)
+    return top
+
+
+def polygon_area(P):
+    x, y = np.asarray(P, float).T
+    return abs((x * np.roll(y, -1) - y * np.roll(x, -1)).sum()) / 2
+
+
+def wound_overlay(ax, outlines, colors, center=None):
+    """创面轮廓叠加：outlines = 按天排列的描边点（同一比例尺）。先画早的、后画晚的；返回各天面积占第一天的比例，由描边算出，不手填"""
+    base = np.asarray(outlines[0], float); shift = 0 if center is None else np.array(center) - (base.max(0) + base.min(0)) / 2
+    for P, c in zip(outlines, colors):
+        ax.add_patch(plt.Polygon(np.asarray(P, float) + shift, closed=True, fc=c, lw=0))
+    return [polygon_area(P) / polygon_area(base) for P in outlines]
+
+
 def _check():
+    assert intersections({"A": {1, 2, 3}, "B": {2, 3, 4}, "C": {3}}) == {("A",): 1, ("A", "B"): 1, ("A", "B", "C"): 1, ("B",): 1}
+    assert np.isclose(polygon_area([(0, 0), (4, 0), (4, 3), (0, 3)]), 12)
     t, s, *_ = km([1, 2, 2, 3, 4, 5], [1, 1, 0, 1, 0, 1])
     assert np.allclose(s, [1, 5 / 6, 2 / 3, 4 / 9, 0]), s           # 手算值：5/6，×4/5，×2/3，×0
     assert median_survival([1, 2, 2, 3, 4, 5], [1, 1, 0, 1, 0, 1]) == 3
@@ -239,5 +330,26 @@ def demo(folder):
         c.export(out / f"charts_{name}", "模拟数据")
 
 
+def demo_more(folder, name):
+    """UpSet、双组学散点、覆盖度轨道、创面叠加：换一套与原论文无关的数据"""
+    from pathlib import Path
+    st = style(name); rng = np.random.default_rng(11); c = Canvas((0, 0, 1600, 1500)); f = c.full(); p = st["palette"]
+    genes = np.arange(900); sets = {k: set(rng.choice(genes, m, False)) for k, m in (("Skin", 420), ("Gut", 300), ("Lung", 160))}
+    b, d, s = c.ax(420, 60, 760, 330), c.ax(420, 345, 760, 460), c.ax(60, 345, 240, 460)
+    got = upset(b, d, s, sets, st, ink=p[1], set_color=p[2], scale=1); assert sum(v for _, v in got) == len(set().union(*sets.values()))
+    for i, k in enumerate(sets):
+        f.text(250, 364 + 38 * i, k, fontsize=st["font"], va="center")
+    x = rng.normal(0, 1, 1500); y = .7 * x + rng.normal(0, .6, 1500); cls = np.where((abs(x) > 1) & (abs(y) > 1), "Both", np.where(abs(x) > 1, "RNA", np.where(abs(y) > 1, "Protein", "n.s.")))
+    paired_change(c.ax(960, 200, 1360, 570), c.ax(960, 60, 1360, 150), c.ax(1410, 200, 1530, 570), x, y, cls, st, {"RNA": p[1], "Protein": p[2], "Both": p[3], "n.s.": "#BBBBBB"}, (-4, 4), np.linspace(-4, 4, 33), 1, 3, "n.s.")
+    pos = np.linspace(1e6, 1.02e6, 800); pk = lambda *q: sum(h * np.exp(-((pos - m) / 150) ** 2) for m, h in q)
+    coverage([c.ax(60, 640 + 90 * i, 760, 730 + 90 * i) for i in range(3)], pos, {"0 Gy": pk((1.004e6, 1), (1.012e6, .3)), "10 Gy": pk((1.004e6, .5), (1.012e6, .9)), "20 Gy": pk((1.004e6, .2), (1.012e6, 1.4))}, p, st, [(1.0113e6, 1.0127e6, "#FBDEDE")])
+    t = np.linspace(0, 2 * np.pi, 60, endpoint=False)
+    outs = [np.c_[q * np.cos(t) * (1 + .06 * np.sin(3 * t + q)), q * np.sin(t) * (1 + .05 * np.cos(2 * t))] for q in (110, 85, 50)]
+    frac = wound_overlay(f, outs, ["#FEE0D2", "#FC9272", "#CB181D"], (1130, 800)); assert frac[0] == 1 and frac[0] > frac[1] > frac[2]
+    f.text(1130, 950, " → ".join(f"{100 * q:.0f}%" for q in frac), fontsize=st["font"], ha="center")
+    c.export(Path(folder) / f"charts_more_{name}", "模拟数据")
+
+
 if __name__ == "__main__":
-    demo(sys.argv[1] if len(sys.argv) > 1 else "charts_demo")
+    out = sys.argv[1] if len(sys.argv) > 1 else "charts_demo"
+    demo(out); [demo_more(out, n) for n in ("prism", "boxed", "soft")]
