@@ -9,7 +9,7 @@
 import sys
 import numpy as np
 from matplotlib.colors import LinearSegmentedColormap, ListedColormap
-from matplotlib.patches import Circle, Ellipse, PathPatch, Polygon, Rectangle, Wedge
+from matplotlib.patches import Circle, Ellipse, FancyBboxPatch, PathPatch, Polygon, Rectangle, Wedge
 from matplotlib.path import Path as Curve
 from kit import Canvas, dot, fit, plt, pt
 
@@ -351,10 +351,106 @@ def mouse(ax, x, y):
     for dx in (-17, 9): ax.add_patch(Ellipse((x + dx, y + 9.5), 7, 2.6, fc="#C98088", zorder=4, **line))
 
 
+@part(问题="DNA 是完整、断裂还是修好了", 数据="左右端、中线 y、断口位置列表", 编码="两股正弦带交替压叠，碱基对用细竖线；断口处留白并散落碎片；同一张图里完整与断裂用同一套颜色和周期，差别只在断口",
+      别用="要表示真实序列或碱基数时（改用轨道图）", 出处="fan2026-f4")
+def dna(ax, x0, x1, y, breaks=(), h=15, period=64, colors=("#2E0F3F", "#8A2C6B"), lw=5, gap=26, phase=0, debris=True, zorder=3):
+    """画布坐标。breaks = 断口中心 x"""
+    cuts = [x0] + [q for b in sorted(breaks) for q in (b - gap / 2, b + gap / 2)] + [x1]
+    for a, b in zip(cuts[::2], cuts[1::2]):
+        x = np.linspace(a, b, max(int((b - a) * 1.5), 8)); t = 2 * np.pi * (x - x0) / period + phase
+        for q in np.arange(a + 3, b - 1, period / 10):
+            v = h * np.cos(2 * np.pi * (q - x0) / period + phase)
+            if abs(v) > h * .35:                          # 交叉点附近不画碱基对
+                ax.plot([q, q], [y - v, y], color=colors[0], lw=pt(1.6), zorder=zorder); ax.plot([q, q], [y, y + v], color=colors[1], lw=pt(1.6), zorder=zorder)
+        up = np.sin(t) > 0                                # 每过半个周期换一股在上面
+        for s, c in ((1, colors[0]), (-1, colors[1])):
+            ax.plot(x, y - s * h * np.cos(t), color=c, lw=pt(lw), solid_capstyle="butt", zorder=zorder + .1)
+        for s, c, on in ((1, colors[0], up), (-1, colors[1], ~up)):
+            ax.plot(x, np.where(on, y - s * h * np.cos(t), np.nan), color=c, lw=pt(lw), solid_capstyle="butt", zorder=zorder + .2)
+    if debris:
+        for b in breaks:
+            fragments(ax, b, y, h, zorder=zorder + .3)
+
+
+def fragments(ax, x, y, h=15, top="#C4161C", low="#0F7FA8", zorder=4):
+    """断口处的碎片：上红下蓝，代表两侧断端"""
+    for dx, dy, a, w, c in ((-7, -1.7, 35, 5, top), (6, -1.95, 40, 6, top), (-2, -2.1, 10, 4, top), (-3, -1.25, 95, 6, top), (3, -1.3, 80, 6, top), (1, -.7, 45, 5, low), (-4, -.1, 40, 5, low),
+                            (4, .1, 100, 5, low), (0, .65, 60, 5, low), (-6, 1.25, 30, 5, low), (6, 1.35, 45, 6, low)):
+        r = np.deg2rad(a); u = np.array([np.cos(r), np.sin(r)]) * w / 2; p = np.array([x + dx, y + dy * h])
+        ax.plot(*np.array([p - u, p + u]).T, color=c, lw=pt(4 if abs(dy) > 1.2 and w > 4 and a < 60 else 2.4), solid_capstyle="butt", zorder=zorder)
+
+
+def burst(ax, x, y, text, size, w=29, h=17, n=8, inner=.66, fc="white", ec="#F9B115", lw=3, zorder=5):
+    """爆炸形标签，用于 ROS 等"""
+    t = np.linspace(0, 2 * np.pi, 2 * n, endpoint=False) - np.pi / 2; r = np.where(np.arange(2 * n) % 2, inner, 1)
+    ax.add_patch(Polygon(np.c_[x + w * r * np.cos(t), y + h * r * np.sin(t)], fc=fc, ec=ec, lw=pt(lw), joinstyle="miter", zorder=zorder))
+    ax.text(x, y, text, fontsize=size, ha="center", va="center_baseline", zorder=zorder + .1)
+
+
+def bolt(ax, x, y, h=66, fc="#EE8012", zorder=5):
+    """闪电，表示照射；尖端落在 (x, y)"""
+    p = np.array([(.17, 1), (.33, 1), (.22, .74), (.34, .74), (.2, .46), (.33, .46), (0, 0), (.1, .38), (.0, .38), (.12, .62), (.01, .62)])
+    ax.add_patch(Polygon(np.c_[x + p[:, 0] * h, y - p[:, 1] * h], fc=fc, lw=0, zorder=zorder))
+
+
+def tag(ax, x, y, w, h, text, size, fc, ec="#14284A", lw=3.4, r=6, zorder=5):
+    """圆角方块蛋白标签，(x, y) 是中心"""
+    ax.add_patch(FancyBboxPatch((x - w / 2 + r, y - h / 2 + r), w - 2 * r, h - 2 * r, boxstyle=f"round,pad={r}", fc=fc, ec=ec, lw=pt(lw), zorder=zorder))
+    ax.text(x, y, text, fontsize=size, ha="center", va="center_baseline", zorder=zorder + .1)
+
+
+def flow(ax, points, color="black", lw=1.6, head=(12, 17), end="arrow", zorder=4):
+    """折线连线。end：arrow 实心箭头 = 促进或下一步，bar = 抑制，none = 只连线"""
+    p = np.asarray(points, float); d = p[-1] - p[-2]; d = d / np.hypot(*d); nrm = np.array([-d[1], d[0]])
+    q = p.copy()
+    if end == "arrow":
+        q[-1] = p[-1] - d * head[1] * .9
+        ax.add_patch(Polygon([p[-1], p[-1] - d * head[1] + nrm * head[0] / 2, p[-1] - d * head[1] - nrm * head[0] / 2], fc=color, lw=0, zorder=zorder))
+    elif end == "bar":
+        ax.plot(*np.array([p[-1] - nrm * head[0], p[-1] + nrm * head[0]]).T, color=color, lw=pt(lw), solid_capstyle="butt", zorder=zorder)
+    ax.plot(*q.T, color=color, lw=pt(lw), solid_joinstyle="miter", solid_capstyle="butt", zorder=zorder)
+
+
+def trend(ax, x, y, up=True, color="#C00000", w=6.5, h=33):
+    """粗箭头，表示升高或降低；(x, y) 是中心"""
+    s = 1 if up else -1; k = h / 2
+    ax.add_patch(Polygon([(x, y - s * k), (x + w, y - s * (k - 10)), (x + w * .55, y - s * (k - 10)), (x + w * .55, y + s * k), (x - w * .55, y + s * k), (x - w * .55, y - s * (k - 10)), (x - w, y - s * (k - 10))], fc=color, lw=0, zorder=5))
+
+
+def membrane(ax, center, rx, ry, a0, a1, n=9, fc="#A9C6EE", ec="#6E93C9", lw=7, gap=.24, zorder=1):
+    """虚线段组成的核膜或细胞膜弧线；角度按 y 向下的画布算，0 = 右，90 = 下。提示这只是边界的一部分"""
+    e = np.linspace(a0, a1, n + 1); s = (a1 - a0) / n * gap / 2
+    for a, b in zip(e[:-1] + s, e[1:] - s):
+        t = np.deg2rad(np.linspace(a, b, 24)); p = center[0] + rx * np.cos(t), center[1] + ry * np.sin(t)
+        for w, c in ((lw, ec), (lw * .55, fc)):
+            ax.plot(*p, color=c, lw=pt(w), solid_capstyle="round", zorder=zorder)
+
+
+def receptor_cell(ax, x, y, r=40, n=12, body="#E9F5E7", rim="#8CC08A", stem="#A65A3A", knob="#6F57A3", zorder=3):
+    """表面带受体的工程细胞，自绘：受体、膜、内质网、高尔基体、线粒体、囊泡"""
+    for t in np.linspace(0, 2 * np.pi, n, endpoint=False) + .13:
+        d, m = np.array([np.cos(t), np.sin(t)]), np.array([-np.sin(t), np.cos(t)]); o = np.array([x, y])
+        for k in (-.035, .035):
+            ax.plot(*np.array([o + d * r + m * k * r, o + d * r * 1.24 + m * k * r]).T, color=stem, lw=pt(r * .045), zorder=zorder)
+        for a, b, s in ((1.26, -.1, .085), (1.26, .1, .085), (1.34, 0, .095)):
+            ax.add_patch(Circle(o + d * r * a + m * r * b, r * s, fc=knob, ec="#4A3778", lw=pt(.7), zorder=zorder + .1))
+    ax.add_patch(Circle((x, y), r, fc=body, ec=rim, lw=pt(r * .05), zorder=zorder + .2)); z = zorder + .3
+    for k in range(4):                                    # 内质网
+        t = np.linspace(.5, 4.1 - .3 * k, 40); q = r * (.2 + .075 * k)
+        ax.plot(x + .12 * r + q * np.cos(t), y + .3 * r + q * .9 * np.sin(t), color="#6C62A6", lw=pt(r * .04), zorder=z)
+    for k in range(4):                                    # 高尔基体
+        t = np.linspace(-.9, .9, 20); ax.plot(x - .5 * r + k * .075 * r + .1 * r * np.cos(t), y - .3 * r + (.24 - .03 * k) * r * np.sin(t), color="#B79AD1", lw=pt(r * .05), solid_capstyle="round", zorder=z)
+    for dx, dy, a in ((-.1, -.6, 20), (.45, .62, -30), (-.62, .2, 70)):   # 线粒体
+        ax.add_patch(Ellipse((x + dx * r, y + dy * r), .3 * r, .15 * r, angle=a, fc="#F3B6BC", ec="#C96A78", lw=pt(.9), zorder=z))
+    ax.add_patch(Ellipse((x + .5 * r, y - .32 * r), .24 * r, .4 * r, angle=20, fc="#DCEBFA", ec="#8FB2DA", lw=pt(.9), zorder=z))
+    for dx, dy, q in ((.12, -.35, .07), (-.25, .62, .06), (.18, -.72, .05), (.68, .15, .055)):
+        ax.add_patch(Circle((x + dx * r, y + dy * r), q * r, fc="#F6E3F3", ec="#B0468C", lw=pt(.9), zorder=z))
+
+
 def demo(folder):
     """换一套和原论文无关的数据与尺寸，把模块拼成一张新图"""
     from pathlib import Path
-    rng = np.random.default_rng(7); c = Canvas((0, 0, 1600, 2060)); f = c.full(); S, B = pt(20), pt(24)
+    rng = np.random.default_rng(7); c = Canvas((0, 0, 1600, 2420)); f = c.full(); S, B = pt(20), pt(24)
     CT, IR = "#2FAAA9", "#E16D69"; head = lambda x, y, s: f.text(x, y, s, fontsize=B, fontweight="bold", va="center")
     head(20, 28, "a  Design (timeline)")
     for y, name, segs in ((120, "Sham", [(1500, CT, "28 d", "arrow")]), (215, "Irradiated", [(420, IR, "Day 0"), (1080, "#F3C494", "14 d", "break"), (1500, CT, "14 d", "arrow")])):
@@ -392,6 +488,11 @@ def demo(folder):
     framed_dots(f, [760 + 40 * k for k in range(10)], [1880, 1960], rng.uniform(10, 34, (2, 10)), rng.random((2, 10)), ramp("#D9D9D9", "#B2182B"), 0, 1, (735, 1840, 1145, 2000), [940], [(840, "Migration"), (1040, "Adhesion")], 1815, S)
     X = lambda d: 1270 + 9 * d
     dose_rows(f, X, [(1800, range(0, 29, 7), IR), (1860, range(14, 29, 7), CT)], tri=(14, 15)); phase_axis(f, X, 1940, [(0, 7, "IR", "#FBE3DF", IR), (7, 28, "Recovery", "white", "black")], (0, 7, 14, 28), S, h=26)
+    head(20, 2110, "h  Mechanism symbols (dna, burst, bolt, tag, flow, trend, membrane, receptor_cell)")
+    dna(f, 60, 420, 2200, colors=("#1B4F72", "#D98880"), h=18, period=76); dna(f, 60, 420, 2350, [180, 320], colors=("#1B4F72", "#D98880"), h=18, period=76); flow(f, [(240, 2235), (240, 2305)])
+    burst(f, 330, 2160, "ROS", S); bolt(f, 120, 2195); membrane(f, (900, 2270), 380, 125, 100, 260, 8)
+    for k, (s, col) in enumerate((("ATM", "#CFE3F5"), ("53BP1", "#FDE9A9"), ("KU70", "#D8D8D8"))): tag(f, 700 + 130 * k, 2270, 110, 44, s, S, col)
+    flow(f, [(1030, 2270), (1090, 2270), (1090, 2350), (1180, 2350)]); flow(f, [(1350, 2235), (1220, 2330)], "#C00000", 4, (14, 0), "bar"); trend(f, 1230, 2370, False); receptor_cell(f, 1430, 2210, 62)
     c.export(Path(folder) / "模块总览", "示例数据")
 
 

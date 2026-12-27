@@ -1,6 +1,6 @@
 """通用图型：传数据进来，图里的量按图型本身的规则算出来；各论文的画法差别放在样式里改。
 
-  from charts import style, survival, median_bars, bar_points, growth_curves, bubble, circular_heat, upset, paired_change, coverage, wound_overlay
+  from charts import style, survival, median_bars, bar_points, growth_curves, bubble, circular_heat, upset, paired_change, coverage, wound_overlay, violin, value_table, enrich_dots, model_fit
   st = style("prism", palette=["#000000", "#D62728"], lw=1.2)
   medians = survival(ax, {"IR": (天数, 是否死亡), "IR+药": (天数, 是否死亡)}, st)
 
@@ -282,7 +282,108 @@ def wound_overlay(ax, outlines, colors, center=None):
     return [polygon_area(P) / polygon_area(base) for P in outlines]
 
 
+# ---------- 分布、数字表、富集、模型对照 ----------
+def kde(v, y, bw=None):
+    """高斯核密度，积分为 1。bw 不给时用 Silverman 带宽；全部相同的数据给一个很小的带宽"""
+    v = np.asarray(v, float); q = np.subtract(*np.percentile(v, [75, 25])) / 1.34
+    s = min(x for x in (v.std(ddof=1), q) if x > 0) if v.std() > 0 else 0
+    bw = bw or .9 * s * len(v) ** -.2 or 1e-3 * max(abs(v).max(), 1)
+    return np.exp(-.5 * ((y[:, None] - v) / bw) ** 2).sum(1) / (len(v) * bw * np.sqrt(2 * np.pi)), bw
+
+
+def swarm(v, half, r, gap=1.0):
+    """蜂群点的横向偏移：从中线向两侧找第一个不与已放点相撞的位置，出了 half 就允许重叠。r = (横向半径, 纵向半径)，数据单位"""
+    v = np.asarray(v, float); x = np.zeros(len(v)); done = []
+    for k in np.argsort(v):
+        lim = half[k]; cand = [0.] + [q * d for d in np.arange(.5, 40, .5) * r[0] for q in (1, -1) if d <= lim]
+        x[k] = next((c for c in cand if all(((c - x[j]) / r[0]) ** 2 + ((v[k] - v[j]) / r[1]) ** 2 >= 4 * gap for j in done)), cand[len(done) % len(cand)])
+        done.append(k)
+    return x
+
+
+def violin(ax, data, st, at=None, width=.8, cut=2.0, bw=None, edge=None, quartiles=True, points=True, zero=False, floor=None):
+    """小提琴 = 核密度，虚线 = 中位数，点线 = 上下四分位，点 = 每个独立样本。data = {组名: 数值}；at = 各组横坐标。
+    每把琴的最宽处相同，宽度不代表样本量，所以图上要另写 n。cut = 尾巴超出最小、最大值几个带宽：尾巴是平滑的产物，不是测到的值；
+    数据有硬边界（如百分比不小于 0）时给 floor 截住，要仿 Prism 的样子才留尾巴。少于 5 个点不画琴，只画点。返回 {组名: (琴底, 琴顶)}"""
+    at = list(range(len(data))) if at is None else list(at); ends = {}; fill = []
+    for i, (name, v) in enumerate(data.items()):
+        v = np.asarray(v, float); v = v[np.isfinite(v)]; c = _color(st, i); e = edge[i % len(edge)] if edge else "black" if st["fill"] == "solid" else c
+        lo, hi = v.min(), v.max()
+        if len(v) >= 5:
+            _, b = kde(v, np.array([0.]), bw); lo, hi = lo - cut * b, hi + cut * b
+            lo = lo if floor is None else max(lo, floor)
+            y = np.linspace(lo, hi, 300); d, _ = kde(v, y, bw); h = d / d.max() * width / 2
+            ax.fill_betweenx(y, at[i] - h, at[i] + h, fc=c if st["fill"] != "none" else "white", ec=e, lw=st["lw"], alpha=.45 if st["fill"] == "light" else 1, zorder=2)
+            half = lambda q: np.interp(q, y, h)
+            if quartiles:
+                for q, ls in zip(np.percentile(v, [25, 50, 75]), ((0, (1, 1.2)), (0, (3, 1.2)), (0, (1, 1.2)))):
+                    ax.plot([at[i] - half(q), at[i] + half(q)], [q, q], color=e, lw=st["lw"] * .6, ls=ls, zorder=3)
+        else:
+            half = lambda q: np.full(np.shape(q), width / 4)
+        fill.append((at[i], v, half, e)); ends[name] = (lo, hi)
+    if points:                                       # 等坐标范围定下来再排点，点才不会相撞
+        def place(size):
+            ax.figure.canvas.draw(); T = ax.transData.inverted(); o, q = T.transform([(0, 0), (1, 1)]); px = st["ms"] * .5 * ax.figure.dpi / 72
+            for x, v, half, e in fill:
+                ax.scatter(x + swarm(v, np.asarray(half(v)) * .92, abs(q - o) * px), v, s=st["ms"] ** 2 * size, c=e, lw=0, zorder=4, clip_on=False)
+        ax.place_points = lambda size=1.0: place(size)
+    if zero:
+        ax.axhline(0, color="black", lw=st["lw"] * .6, ls=(0, (1, 1.4)), zorder=1)
+    ax.set_xticks(at, list(data)); _frame(ax, st)
+    return ends
+
+
+EXCEL3 = ("#5A8AC6", "#FCFCFF", "#F8696B")
+
+
+def value_table(ax, M, st, by="col", colors=None, fmt="{:.2f}", size=None):
+    """带数字的热图表：格里写数，底色帮忙找高低。by="col" 每列各自按 最小–中位数–最大 上色（列的量纲或范围不同时用），
+    此时颜色只能在同一列里比，图注必须写明；by="all" 全表共用一套颜色。nan 填灰、写 –。行列从 0 起，行名列名由调用者写"""
+    M = np.asarray(M, float); r, n = M.shape; cmap = ramp(*(colors or st["diverging"]))
+    def shade(V):
+        lo, mid, hi = np.nanmin(V), np.nanmedian(V), np.nanmax(V)
+        return np.interp(V, [lo, mid, hi], [0, .5, 1]) if lo < mid < hi else np.full(V.shape, .5) if lo == hi else (V - lo) / (hi - lo)
+    U = shade(M) if by == "all" else np.column_stack([shade(M[:, j]) for j in range(n)])
+    for i in range(r):
+        for j in range(n):
+            ok = np.isfinite(M[i, j]); fc = cmap(U[i, j]) if ok else st["gray"]
+            ax.add_patch(plt.Rectangle((j - .5, i - .5), 1, 1, fc=fc, ec=fc, lw=.2))
+            dark = np.dot(fc[:3], (.299, .587, .114)) < .5 if ok else False          # 底色太深时换白字
+            ax.text(j, i, fmt.format(M[i, j]) if ok else "–", fontsize=size or st["font"], ha="center", va="center_baseline", color="white" if dark else "black")
+    ax.set(xlim=(-.5, n - .5), ylim=(r - .5, -.5)); ax.axis("off")
+    return U
+
+
+def enrich_dots(ax, names, x, count, p, st, colors=None, p_lim=None, max_d=None, count_max=None, mark=(), mark_fc="#F7B7A0", ink="#4D4D4D", xlabel="Gene ratio", grid=True):
+    """富集排序点图：横轴 = 富集程度，从大到小排；圆面积 ∝ 基因数（从 0 起算）；颜色 = 校正后 P 值。mark = 要讲的条目，名称加底色和粗体。
+    返回 (面积换算函数, 色带, 归一化)，图例和色标必须用它们画"""
+    x, count, p = (np.asarray(v, float) for v in (x, count, p)); o = np.argsort(-x, kind="stable"); n = len(o)
+    top = count_max or count.max(); max_d = max_d or st["ms"] * 1.6; area = lambda v: max_d ** 2 * np.asarray(v, float) / top
+    cmap = ramp(*(colors or (st["diverging"][2], st["gray"]))); norm = plt.Normalize(*(p_lim or (p.min(), p.max())))
+    if grid:
+        ax.grid(color="#E9E9E9", lw=st["lw"] * .6); ax.set_axisbelow(True)
+    ax.scatter(x[o], range(n), s=area(count[o]), c=p[o], cmap=cmap, norm=norm, lw=0, zorder=3, clip_on=False)
+    ax.set(ylim=(n - .3, -.9)); ax.set_yticks(range(n), [names[k] for k in o]); _frame(ax, st)
+    for t in ax.get_yticklabels():
+        t.set_color(ink)
+        if t.get_text() in mark:
+            t.set_fontweight("bold"); t.set_bbox(dict(boxstyle="square,pad=.12", fc=mark_fc, ec="none"))
+    _labels(ax, st, x=xlabel)
+    return area, cmap, norm
+
+
+def model_fit(ax, x, obs, err, fit, lo, hi, st, color, ylabel=None, xlabel=None, dot_px=None, line=1.0):
+    """观测与模型对照：点 + 误差棒 = 实测，线 = 模型均值，浅色带 = 模型的区间。两者不能都画成线。
+    分面比较时所有小图共用纵轴；横轴范围不同的要各写各的刻度，不能借用下一行的"""
+    lo, hi, fit = (np.asarray(v, float) for v in (lo, hi, fit)); assert (lo <= fit + 1e-9).all() and (fit <= hi + 1e-9).all(), "区间没有包住模型均值"
+    ax.fill_between(x, lo, hi, color=color, alpha=.35, lw=0, zorder=2)
+    ax.plot(x, fit, color=color, lw=st["lw"] * line, alpha=.85, zorder=3, solid_joinstyle="round")
+    ax.errorbar(x, obs, err, fmt="o", color=color, ms=dot_px or st["ms"], mew=0, elinewidth=st["lw"] * .9, capsize=0, zorder=4, clip_on=False)
+    _frame(ax, st); _labels(ax, st, xlabel, ylabel)
+
+
 def _check():
+    y = np.linspace(-20, 40, 6001); d, _ = kde(np.array([1, 2, 3, 5, 8, 13.]), y); assert abs(d.sum() * (y[1] - y[0]) - 1) < 1e-3
     assert intersections({"A": {1, 2, 3}, "B": {2, 3, 4}, "C": {3}}) == {("A",): 1, ("A", "B"): 1, ("A", "B", "C"): 1, ("B",): 1}
     assert np.isclose(polygon_area([(0, 0), (4, 0), (4, 3), (0, 3)]), 12)
     t, s, *_ = km([1, 2, 2, 3, 4, 5], [1, 1, 0, 1, 0, 1])
@@ -350,6 +451,24 @@ def demo_more(folder, name):
     c.export(Path(folder) / f"charts_more_{name}", "模拟数据")
 
 
+def demo_dist(folder, name):
+    """小提琴、数字热图表、富集点图、模型对照：换一套与原论文无关的数据"""
+    from pathlib import Path
+    st = style(name); rng = np.random.default_rng(5); c = Canvas((0, 0, 1600, 1150)); f = c.full(); p = st["palette"]
+    a = c.ax(130, 60, 700, 480); dose = {"0 Gy": rng.gamma(2, 1.5, 40), "10 Gy": rng.gamma(4, 2, 30), "20 Gy": np.r_[rng.normal(6, 1, 14), rng.normal(16, 2, 14)], "n = 3": [4, 9, 7]}
+    e = violin(a, dose, st, floor=0); a.set_ylim(0, 27); a.place_points(); _labels(a, st, y="Lesion score")
+    for i, (k, v) in enumerate(dose.items()): a.text(i, e[k][1] + .6, f"n={len(v)}", fontsize=st["font"], ha="center")
+    M = np.c_[rng.uniform(0, 1, 7), rng.uniform(50, 900, 7), rng.uniform(-3, 3, 7)]; M[2, 1] = np.nan
+    U = value_table(c.ax(950, 90, 1500, 480), M, st); assert np.nanmin(U[:, 1]) == 0 and np.nanmax(U[:, 1]) == 1
+    for j, k in enumerate(("Score", "Count", "log2FC")): f.text(950 + 550 * (j + .5) / 3, 70, k, fontsize=st["font"], ha="center")
+    terms = ["Wound healing", "Collagen fibril organization", "Response to X-ray", "Hair follicle development", "Angiogenesis", "Keratinization", "Apoptosis"]
+    area, cm, nm = enrich_dots(c.ax(420, 600, 800, 1000), terms, rng.uniform(.02, .2, 7), rng.integers(4, 30, 7), rng.uniform(0, .05, 7), st, mark=("Response to X-ray",), p_lim=(0, .05), count_max=30)
+    for y, v in ((700, 10), (740, 20), (780, 30)): f.scatter(850, y, s=area(v), c="black"); f.text(875, y, v, fontsize=st["font"], va="center")
+    x = np.arange(12); m = .4 * np.exp(-x / 3) * (1 + .4 * (-1) ** x)
+    model_fit(c.ax(1050, 600, 1500, 1000), x, m * rng.normal(1, .12, 12), m * .1, m, m * .85, m * 1.15, st, p[1], "Fraction", "Foci per nucleus", line=2)
+    c.export(Path(folder) / f"charts_dist_{name}", "模拟数据")
+
+
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "charts_demo"
-    demo(out); [demo_more(out, n) for n in ("prism", "boxed", "soft")]
+    demo(out); [g(out, n) for n in ("prism", "boxed", "soft") for g in (demo_more, demo_dist)]
