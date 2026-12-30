@@ -353,15 +353,15 @@ def mouse(ax, x, y):
 
 @part(问题="DNA 是完整、断裂还是修好了", 数据="左右端、中线 y、断口位置列表", 编码="两股正弦带交替压叠，碱基对用细竖线；断口处留白并散落碎片；同一张图里完整与断裂用同一套颜色和周期，差别只在断口",
       别用="要表示真实序列或碱基数时（改用轨道图）", 出处="fan2026-f4")
-def dna(ax, x0, x1, y, breaks=(), h=15, period=64, colors=("#2E0F3F", "#8A2C6B"), lw=5, gap=26, phase=0, debris=True, zorder=3):
-    """画布坐标。breaks = 断口中心 x"""
+def dna(ax, x0, x1, y, breaks=(), h=15, period=64, colors=("#2E0F3F", "#8A2C6B"), lw=5, gap=26, phase=0, debris=True, zorder=3, rungs=None, rung_lw=1.6, step=.1, lesions=(), spark="#FFE600"):
+    """画布坐标。breaks = 断口中心 x；lesions = 链还连着、只有碱基受损的位置（碱基对断成半截，两股各放一个火花）。rungs 给一个颜色就让碱基对统一用它；step = 碱基对间距占周期的比例"""
     cuts = [x0] + [q for b in sorted(breaks) for q in (b - gap / 2, b + gap / 2)] + [x1]
     for a, b in zip(cuts[::2], cuts[1::2]):
         x = np.linspace(a, b, max(int((b - a) * 1.5), 8)); t = 2 * np.pi * (x - x0) / period + phase
-        for q in np.arange(a + 3, b - 1, period / 10):
-            v = h * np.cos(2 * np.pi * (q - x0) / period + phase)
-            if abs(v) > h * .35:                          # 交叉点附近不画碱基对
-                ax.plot([q, q], [y - v, y], color=colors[0], lw=pt(1.6), zorder=zorder); ax.plot([q, q], [y, y + v], color=colors[1], lw=pt(1.6), zorder=zorder)
+        for q in np.arange(a + 3, b - 1, period * step):
+            v = h * np.cos(2 * np.pi * (q - x0) / period + phase); hurt = any(abs(q - m) < period * .13 for m in lesions)
+            if abs(v) > h * .35 and not hurt:             # 交叉点附近不画碱基对
+                ax.plot([q, q], [y - v, y], color=rungs or colors[0], lw=pt(rung_lw), zorder=zorder); ax.plot([q, q], [y, y + v], color=rungs or colors[1], lw=pt(rung_lw), zorder=zorder)
         up = np.sin(t) > 0                                # 每过半个周期换一股在上面
         for s, c in ((1, colors[0]), (-1, colors[1])):
             ax.plot(x, y - s * h * np.cos(t), color=c, lw=pt(lw), solid_capstyle="butt", zorder=zorder + .1)
@@ -370,6 +370,12 @@ def dna(ax, x0, x1, y, breaks=(), h=15, period=64, colors=("#2E0F3F", "#8A2C6B")
     if debris:
         for b in breaks:
             fragments(ax, b, y, h, zorder=zorder + .3)
+    for m in lesions:
+        v = h * abs(np.cos(2 * np.pi * (m - x0) / period + phase))
+        for dx, up, c in ((-.075, 1, "#1E9E50"), (.0, -1, "#E60012"), (.055, -1, "#1E9E50"), (-.03, 1, "#1E9E50")):
+            ax.plot([m + dx * period] * 2, [y - up * v * .92, y - up * v * .12], color=c, lw=pt(rung_lw), zorder=zorder)
+        for dx, yy in ((.03, y - v), (-.03, y + v)):
+            burst(ax, m + dx * period, yy, "", 5, h * .46, h * .4, 11, .72, spark, "#F5A800", .8, zorder + .5)
 
 
 def fragments(ax, x, y, h=15, top="#C4161C", low="#0F7FA8", zorder=4):
@@ -380,23 +386,23 @@ def fragments(ax, x, y, h=15, top="#C4161C", low="#0F7FA8", zorder=4):
         ax.plot(*np.array([p - u, p + u]).T, color=c, lw=pt(4 if abs(dy) > 1.2 and w > 4 and a < 60 else 2.4), solid_capstyle="butt", zorder=zorder)
 
 
-def burst(ax, x, y, text, size, w=29, h=17, n=8, inner=.66, fc="white", ec="#F9B115", lw=3, zorder=5):
-    """爆炸形标签，用于 ROS 等"""
+def burst(ax, x, y, text, size, w=29, h=17, n=8, inner=.66, fc="white", ec="#F9B115", lw=3, zorder=5, angle=0, **font):
+    """爆炸形标签，用于 ROS 等；angle 让文字略歪，几个放一起不呆板"""
     t = np.linspace(0, 2 * np.pi, 2 * n, endpoint=False) - np.pi / 2; r = np.where(np.arange(2 * n) % 2, inner, 1)
     ax.add_patch(Polygon(np.c_[x + w * r * np.cos(t), y + h * r * np.sin(t)], fc=fc, ec=ec, lw=pt(lw), joinstyle="miter", zorder=zorder))
-    ax.text(x, y, text, fontsize=size, ha="center", va="center_baseline", zorder=zorder + .1)
+    ax.text(x, y, text, fontsize=size, ha="center", va="center" if angle else "center_baseline", rotation=angle, zorder=zorder + .1, **font)
 
 
-def bolt(ax, x, y, h=66, fc="#EE8012", zorder=5):
-    """闪电，表示照射；尖端落在 (x, y)"""
+def bolt(ax, x, y, h=66, fc="#EE8012", zorder=5, flip=False, slim=1.0):
+    """闪电，表示照射；尖端落在 (x, y)。默认从右上劈下，flip 改成从左上；slim 小于 1 更细"""
     p = np.array([(.17, 1), (.33, 1), (.22, .74), (.34, .74), (.2, .46), (.33, .46), (0, 0), (.1, .38), (.0, .38), (.12, .62), (.01, .62)])
-    ax.add_patch(Polygon(np.c_[x + p[:, 0] * h, y - p[:, 1] * h], fc=fc, lw=0, zorder=zorder))
+    ax.add_patch(Polygon(np.c_[x + p[:, 0] * h * slim * (-1 if flip else 1), y - p[:, 1] * h], fc=fc, lw=0, zorder=zorder))
 
 
-def tag(ax, x, y, w, h, text, size, fc, ec="#14284A", lw=3.4, r=6, zorder=5):
+def tag(ax, x, y, w, h, text, size, fc, ec="#14284A", lw=3.4, r=6, zorder=5, **font):
     """圆角方块蛋白标签，(x, y) 是中心"""
     ax.add_patch(FancyBboxPatch((x - w / 2 + r, y - h / 2 + r), w - 2 * r, h - 2 * r, boxstyle=f"round,pad={r}", fc=fc, ec=ec, lw=pt(lw), zorder=zorder))
-    ax.text(x, y, text, fontsize=size, ha="center", va="center_baseline", zorder=zorder + .1)
+    ax.text(x, y, text, fontsize=size, ha="center", va="center_baseline", zorder=zorder + .1, **font)
 
 
 def flow(ax, points, color="black", lw=1.6, head=(12, 17), end="arrow", zorder=4):
@@ -447,10 +453,61 @@ def receptor_cell(ax, x, y, r=40, n=12, body="#E9F5E7", rim="#8CC08A", stem="#A6
         ax.add_patch(Circle((x + dx * r, y + dy * r), q * r, fc="#F6E3F3", ec="#B0468C", lw=pt(.9), zorder=z))
 
 
+def badge(ax, x, y, n, size, r=12, fc="#1A1311", ink="white", zorder=6):
+    """圆底编号：机制图里的步骤号和时间轴上的同一个号互相对应"""
+    ax.add_patch(Circle((x, y), r, fc=fc, lw=0, zorder=zorder)); ax.text(x, y, n, fontsize=size, color=ink, fontweight="bold", ha="center", va="center_baseline", zorder=zorder + .1)
+
+
+def bilayer(ax, x0, x1, y0, y1, d=5.6, gap=.9, head="#E0591B", tail="#C9C9C9", lw=2, zorder=1):
+    """平直的磷脂双分子层：两排头部、两截尾部，中间留缝。d = 头部直径"""
+    x = np.linspace(x0 + d / 2, x1 - d / 2, int((x1 - x0) / (d + gap))); m = (y0 + y1) / 2
+    for a, b in ((y0, m - 2), (y1, m + 2)):
+        ax.vlines(x, min(a, b), max(a, b), color=tail, lw=pt(lw), zorder=zorder)
+    for y in (y0, y1):
+        for q in x: ax.add_patch(Circle((q, y), d / 2, fc=head, lw=0, zorder=zorder + .1))
+
+
+@part(问题="一串事件按什么次序发生，各在什么时刻", 数据="事件 (x, 上方名称, 下方时刻)；区间编号；处理时段 (起, 止, 颜色)", 编码="横轴只表示先后，不按真实比例，所以每个刻度都写明时刻；区间中点放编号，和上方机制图里的步骤号一一对应",
+      别用="要比较间隔长短时（用真实比例的轴，见 phase_axis）", 出处="go2026-f3")
+def event_axis(ax, y, events, size, tick=23, lw=5, treat=None, numbers=True, first=1, up=42, down=34, r=12, color="#1A1311", num_dy=-19, skip=0, **font):
+    """画布坐标。skip = 前几段不编号（如照射时段）"""
+    xs = [e[0] for e in events]
+    if treat: ax.add_patch(Rectangle((treat[0], y - lw * 2.1), treat[1] - treat[0], lw * 4.2, fc=treat[2], lw=0, zorder=2))
+    ax.plot([xs[0], xs[-1]], [y, y], color=color, lw=pt(lw), solid_capstyle="butt", zorder=3)
+    for x, top, low in events:
+        ax.plot([x, x], [y - tick, y + tick], color=color, lw=pt(lw), solid_capstyle="butt", zorder=3)
+        if top: ax.text(x, y - up, top, fontsize=size, ha="center", va="center", **font)
+        if low: ax.text(x, y + down, low, fontsize=size, ha="center", va="center", **font)
+    if numbers:
+        for k, (a, b) in enumerate(zip(xs[skip:-1], xs[skip + 1:])): badge(ax, (a + b) / 2, y + num_dy, str(first + k), size, r, color)
+
+
+@part(问题="过程分几个阶段，各阶段长什么样", 数据="阶段名和每段的左右端", 编码="燕尾条首尾相咬表示连续推进；下面每个状态用同一底图、同一视角，只改变化的部分，读者只看差别", 别用="阶段有精确时刻时（用 event_axis 或 phase_axis）", 出处="cao2026-f1")
+def chevrons(ax, spans, y, h, labels, size, fc="#EFEFEF", tip=18, flat=True, label_x=None, zorder=2, **font):
+    """画布坐标。spans = [(左, 右尖)]；flat 让第一段左端平直"""
+    for k, ((a, b), s) in enumerate(zip(spans, labels)):
+        n = 0 if flat and k == 0 else tip
+        ax.add_patch(Polygon([(a, y - h / 2), (b - tip, y - h / 2), (b, y), (b - tip, y + h / 2), (a, y + h / 2), (a + n, y)], fc=fc, lw=0, zorder=zorder))
+        ax.text(label_x[k] if label_x else (a + n + b - tip) / 2, y, s, fontsize=size, ha="center", va="center_baseline", zorder=zorder + .1, **font)
+
+
+def block_arrow(ax, x0, x1, y, h, fc="none", ec="black", lw=2.4, neck=.5, head=.5, zorder=4):
+    """空心或实心的宽箭头，表示进入下一状态。neck = 杆高占比，head = 箭头长占比"""
+    m = x1 - (x1 - x0) * head; q = h * neck / 2
+    ax.add_patch(Polygon([(x0, y - q), (m, y - q), (m, y - h / 2), (x1, y), (m, y + h / 2), (m, y + q), (x0, y + q)], fc=fc, ec=ec, lw=pt(lw), joinstyle="miter", zorder=zorder))
+
+
+def titled_panel(ax, x0, y0, x1, y1, head, title, size, r=36, fc="#D9D9D9", hc="#767171", ink="white", zorder=0, **font):
+    """带通栏标题的圆角底板；head = 标题条高度"""
+    body = FancyBboxPatch((x0 + r, y0 + r), x1 - x0 - 2 * r, y1 - y0 - 2 * r, boxstyle=f"round,pad={r}", fc=fc, lw=0, zorder=zorder); ax.add_patch(body)
+    bar = Rectangle((x0, y0), x1 - x0, head, fc=hc, lw=0, zorder=zorder + .1); ax.add_patch(bar); bar.set_clip_path(body)
+    ax.text((x0 + x1) / 2, y0 + head / 2, title, fontsize=size, color=ink, ha="center", va="center_baseline", zorder=zorder + .2, **font)
+
+
 def demo(folder):
     """换一套和原论文无关的数据与尺寸，把模块拼成一张新图"""
     from pathlib import Path
-    rng = np.random.default_rng(7); c = Canvas((0, 0, 1600, 2420)); f = c.full(); S, B = pt(20), pt(24)
+    rng = np.random.default_rng(7); c = Canvas((0, 0, 1600, 2860)); f = c.full(); S, B = pt(20), pt(24)
     CT, IR = "#2FAAA9", "#E16D69"; head = lambda x, y, s: f.text(x, y, s, fontsize=B, fontweight="bold", va="center")
     head(20, 28, "a  Design (timeline)")
     for y, name, segs in ((120, "Sham", [(1500, CT, "28 d", "arrow")]), (215, "Irradiated", [(420, IR, "Day 0"), (1080, "#F3C494", "14 d", "break"), (1500, CT, "14 d", "arrow")])):
@@ -493,6 +550,13 @@ def demo(folder):
     burst(f, 330, 2160, "ROS", S); bolt(f, 120, 2195); membrane(f, (900, 2270), 380, 125, 100, 260, 8)
     for k, (s, col) in enumerate((("ATM", "#CFE3F5"), ("53BP1", "#FDE9A9"), ("KU70", "#D8D8D8"))): tag(f, 700 + 130 * k, 2270, 110, 44, s, S, col)
     flow(f, [(1030, 2270), (1090, 2270), (1090, 2350), (1180, 2350)]); flow(f, [(1350, 2235), (1220, 2330)], "#C00000", 4, (14, 0), "bar"); trend(f, 1230, 2370, False); receptor_cell(f, 1430, 2210, 62)
+    head(20, 2450, "i  Event order and stages (event_axis, badge, bilayer, titled_panel, chevrons, block_arrow, dna lesions)")
+    bilayer(f, 60, 760, 2490, 2525); bolt(f, 150, 2560, 80, "#F2C500", flip=True, slim=.6); dna(f, 330, 600, 2590, colors=("#1B4F72",) * 2, h=20, period=110, lw=3, rungs="#D98880", step=.08, lesions=[440])
+    event_axis(f, 2720, [(80, "IR", "0"), (300, "DSB", "10 min"), (520, "p53", "2 h"), (740, "p21", "1 d")], S, treat=(80, 130, "#F5D76E"))
+    titled_panel(f, 860, 2490, 1570, 2830, 50, "Wound closure", S, hc="#4C78A8", fc="#E8EEF5"); chevrons(f, [(900, 1130), (1115, 1345), (1330, 1540)], 2575, 40, ["Inflammation", "Proliferation", "Remodeling"], S, "white")
+    from art import draw
+    for x, k in ((980, "skin_bare"), (1215, "skin_follicle"), (1450, "skin_hair")): draw(f, k, x, 2710, width=150)
+    for x in (1078, 1313): block_arrow(f, x, x + 40, 2725, 50)
     c.export(Path(folder) / "模块总览", "示例数据")
 
 

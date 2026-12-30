@@ -44,7 +44,12 @@ st = style("prism", palette=["#222222", "#D62728"], lw=1.2)     # 预设：prism
 | 带数字热图表 | `value_table` | 格内写原数；默认每列各自按 最小–中位数–最大 上色，颜色只能同列比，图注要写明；缺测填灰写 – | 三色、小数位、`by="all"` 全表共用一套颜色 |
 | 富集排序点图 | `enrich_dots` | 从大到小排；圆面积 ∝ 基因数（从 0 起）；图例用返回的换算函数画；横轴必须写明是什么 | 色带、要讲的条目加底色、网格 |
 | 模型与实测对照 | `model_fit` | 点和误差棒 = 实测，线和浅带 = 模型，不能都画成线；分面共用纵轴，横轴范围不同就各写刻度 | 颜色、线宽、分面排法 |
-| 机制图符号 | `parts.dna`、`fragments`、`burst`、`bolt`、`tag`、`flow`、`trend`、`membrane`、`receptor_cell` | 促进用箭头、抑制用 T 形线；对照的两框步骤一一对应，只让不同处不同 | 颜色、周期、断口位置；版式每次重排 |
+| 累积发生率 | `cuminc` | 输入每人的随访时间和结局（0 删失、1 结局、2 竞争事件）；Aalen–Johansen 阶梯线；线尾数值和 95% 区间由数据算；有左截断时给 `starts` | 每多少人、给哪组画置信带、线型、标签间距 |
+| 相关矩阵 | `corr_heat`（配 `spearman`、`bh`） | 行列同序，默认按聚类；颜色以 0 为中点、正负同一把尺；格内符号由校正后 q 值决定；外部变量放侧栏并换色带 | 色带、符号档位、是否画树状图 |
+| 降维散点 | `embed` | 各类打乱次序再画，后画的类不盖住先画的；PCA 留刻度，UMAP 和 t-SNE 不写刻度；轨迹由分析结果给出 | 点大小、边框或短轴、网格、背景类 |
+| 事件次序轴 | `parts.event_axis` | 只表示先后，不按比例，每个刻度写时刻；编号与机制图步骤对应 | 刻度位置、照射时段底色、编号起点 |
+| 阶段演变图 | `parts.titled_panel`、`chevrons`、`block_arrow` | 各状态同一底图、同一视角，只改变化处 | 阶段数、底色、插画 |
+| 机制图符号 | `parts.dna`（`breaks` 断链、`lesions` 碱基损伤）、`bilayer`、`badge`、`fragments`、`burst`、`bolt`、`tag`、`flow`、`trend`、`membrane`、`receptor_cell` | 促进用箭头、抑制用 T 形线；对照的两框步骤一一对应，只让不同处不同 | 颜色、周期、断口位置；版式每次重排 |
 | 给药方案时间表 | `parts.dose_rows` + `phase_axis` | 各组共用一条真实比例天数轴；一个三角 = 一次给药；造模时段首尾相接 | 行距、颜色、动物图标 |
 
 本模块不做统计检验。p 值和检验方法由数据分析给出，图上照填。
@@ -53,7 +58,7 @@ st = style("prism", palette=["#222222", "#D62728"], lw=1.2)     # 预设：prism
 
 ## 插画
 
-`art/*.svg` 是自绘矢量插画：`mouse_side`（侧面）、`mouse_supine`（仰卧，腹腔注射用）、`mouse_anatomy`（剖视器官）、`tube_blood`（采血管）、`syringe`（注射器）。可直接拖进 PowerPoint 或 Illustrator，也可画到画布上。C57BL/6 黑鼠用 `recolor=BLACK_COAT`（从 `art` 导入）：
+`art/*.svg` 是自绘矢量插画：`mouse_side`（侧面）、`mouse_supine`（仰卧，腹腔注射用）、`mouse_anatomy`（剖视器官）、`tube_blood`（采血管）、`syringe`（注射器）、`skin_bare` / `skin_follicle` / `skin_hair`（皮肤剖面：无毛囊、毛芽、长毛，底图相同）、`scaffold_patch`（网格贴片）、`cell_germ`（细胞团）。可直接拖进 PowerPoint 或 Illustrator，也可画到画布上。C57BL/6 黑鼠用 `recolor=BLACK_COAT`（从 `art` 导入）：
 
 ```python
 from art import draw

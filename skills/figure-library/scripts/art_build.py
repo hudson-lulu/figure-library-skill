@@ -247,7 +247,101 @@ def syringe():
     a.save("syringe")
 
 
+def _hair(a, root, tip, bend, w=6.5):
+    """一根毛发：根粗尖细，带高光"""
+    r, t = np.array(root, float), np.array(tip, float); u = np.linspace(0, 1, 9)[:, None]
+    mid = (r + t) / 2 + np.array([bend, 0]); line = (1 - u) ** 2 * r + 2 * u * (1 - u) * mid + u ** 2 * t
+    a.blob(taper(line, np.linspace(w, .5, 9)), "#4A2C17", "#24140A", .7)
+    a.line([tuple(q) for q in line[1:7] + [-w * .16, 0]], "#A87440", .9, .85)
+
+
+def _follicle(a, x, top, depth, tilt=0, hair=None):
+    """毛囊：表皮下陷形成的外根鞘、毛球和真皮乳头。hair = 毛尖坐标，不给就只有发育中的毛芽"""
+    y = top + depth; b = x + tilt
+    a.blob([(x - 7, top - 5), (x - 5.5, top + depth * .3), (b - 8.5, y - 11), (b - 10, y), (b, y + 9), (b + 10, y), (b + 8.5, y - 11), (x + 5.5, top + depth * .3), (x + 7, top - 5)], "#E3A3A3", "#C97F82", 1)
+    a.blob([(b, y - 17), (b - 6, y - 5), (b - 5.5, y + 2), (b, y + 5.5), (b + 5.5, y + 2), (b + 6, y - 5)], "#6E4526", "#3E2412", .8)
+    a.oval(b, y + 1.5, 2.3, 2.8, "#D9A25C")
+    if hair:
+        _hair(a, (b, y - 3), hair, -(hair[0] - b) * .28)
+
+
+def skin(name, follicles=(), back=()):
+    """皮肤剖面立体块：角质层、表皮（下缘有表皮突）、真皮（胶原、成纤维细胞、动静脉）、皮下脂肪。
+    同一底图只换毛囊，几张并排时读者只会看到变化的部分。follicles = [(x, 深度, 倾斜, 毛尖)]"""
+    a = Art(204, 232); T, F = 52, 204                       # 正面上缘、脂肪层上缘
+    a.path(f"M0,{T} L15,36 L189,36 L204,{T} Z", "#EDBDBD", "#D79C9D", .8)
+    a.path(f"M0,{T} L204,{T} L204,232 L0,232 Z", "#F5E1DE")
+    for i, (x, y) in enumerate((x, y) for y in range(104, 196, 15) for x in range(8 + (y % 2) * 9, 178, 34)):          # 胶原纤维
+        a.line([(x, y), (x + 8, y - 2.5 + i % 3), (x + 17, y + 1.5), (x + 25, y - 1)], "#E6C3BF", 1, .8)
+    for x, y, r in ((30, 128, -12), (92, 112, 10), (150, 134, -8), (184, 112, 14), (60, 160, 6), (122, 152, -14)):     # 成纤维细胞
+        a.oval(x, y, 8, 1.9, "#DDB0B6", r); a.oval(x, y, 2.6, 1.3, "#9C6B86", r)
+    a.path(smooth([(0, F + 2, "c"), (40, F - 1), (90, F + 3), (150, F - 1), (204, F + 1, "c"), (204, 232, "c"), (0, 232, "c")]), "#FAEBCB")
+    for x, y, r in ((10, 220, 9), (29, 218, 10), (50, 221, 10), (71, 218, 10), (92, 222, 10), (113, 218, 10), (134, 221, 10), (155, 218, 10), (176, 221, 10), (195, 219, 9)):
+        a.oval(x, y, r, r * .88, "#FDF5E0", 0, "#E8CE97", .9)
+    art, vein = "#C4353B", "#3D57B8"
+    a.line([(0, 201), (45, 206), (100, 203), (150, 208), (204, 204)], art, 2.4); a.line([(0, 208), (50, 202), (105, 208), (160, 203), (204, 209)], vein, 2.4)
+    for pts, w in (([(34, 205), (35, 185), (31, 168), (36, 152)], 1.8), ([(35, 180), (43, 166)], 1.2), ([(80, 204), (79, 178), (72, 156), (76, 134)], 2.2), ([(79, 176), (90, 160), (96, 145)], 1.6), ([(74, 160), (62, 148)], 1.2), ([(90, 160), (101, 157)], 1),
+                   ([(134, 206), (142, 184), (152, 166), (148, 146)], 2.2), ([(142, 184), (162, 174), (180, 160)], 1.7), ([(152, 166), (163, 150)], 1.2), ([(162, 174), (178, 177)], 1)):
+        a.line(pts, art, w)
+    for pts, w in (([(56, 203), (52, 190), (58, 178)], 1.7), ([(52, 190), (45, 184)], 1.1), ([(106, 208), (114, 192), (110, 176)], 1.7), ([(114, 192), (123, 184)], 1.1), ([(178, 206), (188, 190), (186, 172)], 1.9), ([(188, 190), (197, 182)], 1.1)):
+        a.line(pts, vein, w)
+    wave = [(x, 88 + (6 if k % 2 else -4) + (k % 3 - 1) * 1.2) for k, x in enumerate(np.linspace(204, 0, 17))]
+    for x, d, tilt, tip in follicles: _follicle(a, x, 88, d, tilt)
+    a.path(smooth([(0, T, "c"), (204, T, "c"), *[(x, y, "c") if x in (0, 204) else (x, y) for x, y in wave]]), "#E6A9A9")
+    a.line(wave, "#C77A7E", 2.6)
+    for k, (x, y) in enumerate(wave[1:-1]):                                                                          # 基底层和棘层细胞核
+        a.oval(x, y - 5, 1.7, 2.3, "#A8596C"); a.oval(x + 6, y - 12 - k % 2 * 2, 1.9, 1.5, "#B9707E"); a.oval(x - 3, 71 - k % 3, 2.1, 1.2, "#C58891")
+    a.path(f"M0,{T} L204,{T} L204,62 L0,62 Z", "#D98F90")
+    for y in (55.5, 59): a.line([(0, y), (68, y + .8), (136, y - .6), (204, y + .3)], "#EFC4C2", .9)
+    a.path(f"M0,{T} L15,36 L189,36 L204,{T} L204,232 L0,232 Z", "none", "#C99A98", .9)
+    for x, tip in back: _hair(a, (x, 46), tip, -(tip[0] - x) * .28, 4.6); a.oval(x, 46.5, 3.4, 1.3, "#C77A7E")
+    for x, d, tilt, tip in follicles:
+        if tip: _hair(a, (x + tilt, 88 + d - 3), tip, -(tip[0] - x) * .28)
+    a.save(name)
+
+
+def skin_bare(): skin("skin_bare")
+
+
+def skin_follicle(): skin("skin_follicle", [(32, 24, 0, None), (63, 36, 0, None), (93, 24, 0, None), (116, 38, -1, None), (141, 20, 0, None), (164, 34, 0, None)])
+
+
+def skin_hair():
+    skin("skin_hair", [(34, 32, -3, (48, 30)), (64, 50, -2, (84, 32)), (96, 34, -2, (110, 32)), (118, 56, -6, (142, 44)), (146, 30, -3, (164, 24)), (170, 48, -6, (184, 46))],
+         [(34, (46, 6)), (62, (77, 3)), (90, (102, 5)), (116, (131, 4)), (144, (158, 3)), (168, (186, 5))])
+
+
+def scaffold_patch():
+    """载细胞的网格水凝胶贴片：外圈水凝胶，内部致密细胞团，顶面规则孔"""
+    a = Art(200, 96); rng = np.random.default_rng(4)
+    t = np.linspace(0, 2 * np.pi, 40, endpoint=False)
+    ring = lambda rx, ry, dy, j: [(100 + (rx + rng.normal(0, j)) * np.cos(q), 40 + dy * (np.sin(q) > -.05) + (ry + rng.normal(0, j * .6)) * np.sin(q)) for q in t]
+    a.blob(ring(97, 35, 20, 1.6), "#DDEBF6", "#A9C9E2", 1.4, .95)
+    a.blob(ring(88, 29, 17, 1.1), "#CDB768", "#A08C40", 1.3)
+    for y in range(50, 84, 7):                                                                                       # 侧壁细胞团
+        half = 86 * np.sqrt(max(0, 1 - ((y - 57) / 30) ** 2)) if y > 57 else 86
+        for x in np.arange(100 - half + 7, 100 + half - 5, 8.6): a.oval(x + rng.normal(0, 1), y + rng.normal(0, 1), 5.4, 4.6, rng.choice(["#E2CF86", "#D9C474", "#EBDB9C"]), 0, "#B29E50", .6)
+    a.oval(100, 37, 86, 28, "#EBDC9F", 0, "#B7A354", 1.1)
+    for i in range(-5, 6):
+        for j in range(-3, 4):
+            x, y = 100 + 15.5 * i + 5 * j, 37 + 7.6 * j
+            if ((x - 100) / 78) ** 2 + ((y - 37) / 23.5) ** 2 < 1: a.oval(x, y, 4.9, 2.5, "#C2AA55", 0, "#A38D40", .6); a.oval(x, y + .8, 3.6, 1.5, "#A8923F")
+    for _ in range(90):
+        q, r = rng.uniform(0, 2 * np.pi), np.sqrt(rng.uniform(0, 1)); a.oval(100 + 83 * r * np.cos(q), 37 + 26 * r * np.sin(q), 1.2, .9, "#F8EFC8", opacity=.8)
+    a.save("scaffold_patch")
+
+
+def cell_germ():
+    """分化中的细胞团：四角外突，角上各有一个深色细胞"""
+    a = Art(60, 60); rng = np.random.default_rng(2)
+    a.blob([(30, 4), (38, 14), (47, 14), (56, 30), (47, 38), (46, 47), (30, 56), (21, 46), (13, 46), (4, 30), (14, 21), (14, 13)], "#EBD98E", "#B49B45", 1.6)
+    for _ in range(34):
+        q, r = rng.uniform(0, 2 * np.pi), 17 * np.sqrt(rng.uniform(0, 1)); a.oval(30 + r * np.cos(q), 30 + r * np.sin(q), 3.1, 2.7, rng.choice(["#F4E8B4", "#DEC873", "#E9D78C"]), 0, "#C2AB57", .6)
+    for x, y in ((30, 6.5), (53.5, 30), (30, 53.5), (6.5, 30)): a.oval(x, y, 3.3, 3.3, "#1D1712")
+    a.save("cell_germ")
+
+
 if __name__ == "__main__":
-    for f in (mouse_supine, mouse_side, mouse_anatomy, tube_blood, syringe):
+    for f in (mouse_supine, mouse_side, mouse_anatomy, tube_blood, syringe, skin_bare, skin_follicle, skin_hair, scaffold_patch, cell_germ):
         f()
     print("生成：", ", ".join(sorted(p.name for p in OUT.glob("*.svg"))))

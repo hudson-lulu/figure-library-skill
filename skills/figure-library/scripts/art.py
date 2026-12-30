@@ -62,9 +62,10 @@ def draw(ax, name, x, y, width=None, height=None, flip=False, zorder=3, angle=0,
 
 
 def sheet(path):
-    n = names(); c = Canvas((0, 0, 1600, 1300)); f = c.full()
+    n = names(); c = Canvas((0, 0, 1600, 1720)); f = c.full()
     spots = [("mouse_side", 420, 250, dict(width=720)), ("mouse_anatomy", 1180, 250, dict(width=720)), ("mouse_supine", 330, 870, dict(height=700)),
-             ("tube_blood", 800, 870, dict(height=600)), ("syringe", 1050, 870, dict(height=640))]
+             ("tube_blood", 800, 870, dict(height=600)), ("syringe", 1050, 870, dict(height=640)), ("skin_bare", 180, 1490, dict(width=300)), ("skin_follicle", 510, 1490, dict(width=300)),
+             ("skin_hair", 840, 1490, dict(width=300)), ("scaffold_patch", 1180, 1450, dict(width=330)), ("cell_germ", 1470, 1450, dict(width=150))]
     for name, x, y, size in spots + [(m, 1350, 870, dict(width=300)) for m in n if m not in [s[0] for s in spots]]:
         draw(f, name, x, y, **size)
     c.fig.savefig(path, dpi=233, facecolor="white")

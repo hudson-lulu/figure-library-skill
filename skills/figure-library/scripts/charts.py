@@ -1,6 +1,6 @@
 """通用图型：传数据进来，图里的量按图型本身的规则算出来；各论文的画法差别放在样式里改。
 
-  from charts import style, survival, median_bars, bar_points, growth_curves, bubble, circular_heat, upset, paired_change, coverage, wound_overlay, violin, value_table, enrich_dots, model_fit
+  from charts import style, survival, median_bars, bar_points, growth_curves, bubble, circular_heat, upset, paired_change, coverage, wound_overlay, violin, value_table, enrich_dots, model_fit, cuminc, corr_heat, embed
   st = style("prism", palette=["#000000", "#D62728"], lw=1.2)
   medians = survival(ax, {"IR": (天数, 是否死亡), "IR+药": (天数, 是否死亡)}, st)
 
@@ -13,7 +13,7 @@ from matplotlib.colors import TwoSlopeNorm
 from matplotlib.patches import Arc
 from matplotlib.ticker import MaxNLocator
 from kit import Canvas, plt, pt
-from parts import ramp, ring_heat
+from parts import cluster, ramp, ring_heat
 
 BASE = dict(palette=["#222222", "#2E8B57", "#D62728", "#7B1FA2", "#1F77B4", "#E69F00"],
             markers=["o", "s", "^", "v", "D", "P"], lw=1.0, font=7, frame="open", fill="none", ms=4.5, cap=2.5,
@@ -382,7 +382,119 @@ def model_fit(ax, x, obs, err, fit, lo, hi, st, color, ylabel=None, xlabel=None,
     _frame(ax, st); _labels(ax, st, xlabel, ylabel)
 
 
+# ---------- 累积发生率、相关矩阵、降维散点 ----------
+def cuminc_curve(times, events, start=None):
+    """Aalen–Johansen 累积发生率。events：0 = 删失，1 = 要看的结局，2 = 竞争事件（如死亡）。start = 各人进入随访的时间（左截断），不给就都从头算。
+    返回 (事件时间, 发生率, 95% 下限, 95% 上限)，区间用 log(-log) 变换，方差用 delta 法。没有竞争事件时等于 1 − Kaplan–Meier"""
+    t, e = np.asarray(times, float), np.asarray(events, int); u = np.unique(t[e > 0])
+    count = lambda v, side: np.searchsorted(np.sort(v), u, side)
+    n = (len(t) if start is None else count(np.asarray(start, float), "left")) - count(t, "left")
+    d1 = count(t[e == 1], "right") - count(t[e == 1], "left"); d = count(t[e > 0], "right") - count(t[e > 0], "left")
+    S = np.r_[1, np.cumprod(1 - d / n)[:-1]]; I = np.cumsum(S * d1 / n)
+    a = np.where(n > d, d / (n * np.maximum(n - d, 1)), 0.); b = S * d1 / n ** 2; c = np.cumsum
+    var = I ** 2 * c(a) - 2 * I * c(a * I) + c(a * I ** 2) + c(S ** 2 * d1 * (n - d1) / n ** 3) - 2 * (I * c(b) - c(b * I))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        q = np.where((I > 0) & (I < 1), 1.96 * np.sqrt(np.maximum(var, 0)) / (I * np.log(I)), 0.)
+        lo, hi = I ** np.exp(-q), I ** np.exp(q)
+    return u, I, np.minimum(lo, hi), np.maximum(lo, hi)
+
+
+def cuminc(ax, groups, st, per=100, end=None, band=(), label_colors=None, gap=None, dashes=None, ylabel=None, xlabel="Time (years)", starts=None, line=1.0, legend=True):
+    """累积发生率阶梯线。groups = {组名: (时间, 事件)}；per = 每多少人；band = 画置信带的组名（一般只给参照组，几条带叠在一起看不清）。
+    线尾直接写终点值和 95% 区间，由数据算；相邻标签自动拉开 gap。返回 {组名: (值, 下限, 上限)}"""
+    out = {}; end = end or max(max(t) for t, _ in groups.values())
+    for i, (k, (t, e)) in enumerate(groups.items()):
+        u, I, lo, hi = cuminc_curve(t, e, None if starts is None else starts[k]); ok = u <= end; c = _color(st, i)
+        u, I, lo, hi = u[ok], I[ok] * per, lo[ok] * per, hi[ok] * per; stop = min(end, max(t))
+        x = np.r_[u, stop]; ext = lambda v: np.r_[v, v[-1]]
+        if k in band: ax.fill_between(x, ext(lo), ext(hi), step="post", color=st["gray"], lw=0, alpha=.55, zorder=1)
+        ax.step(x, ext(I), where="post", color=c, lw=st["lw"], ls=(dashes or {}).get(k, "-"), label=k, zorder=3 + (len(groups) - i) * .01, solid_joinstyle="miter")
+        out[k] = I[-1], lo[-1], hi[-1], stop
+    gap = gap or max(v[0] for v in out.values()) * .055; low = -np.inf
+    for k in sorted(out, key=lambda k: out[k][0]):
+        v, lo, hi, stop = out[k]; i = list(groups).index(k); y = max(v, low + gap); low = y
+        ax.annotate(f"{v:.0f} ({lo:.0f}, {hi:.0f})", (stop, y), xytext=(st["font"] * .5, 0), textcoords="offset points", fontsize=st["font"], va="center_baseline", color=(label_colors or {}).get(k, _color(st, i)), annotation_clip=False)
+    _frame(ax, st); _labels(ax, st, xlabel, ylabel or f"Cumulative incidence per {per:,}")
+    if legend: ax.legend(fontsize=st["font"], frameon=False, loc="upper left", handlelength=1.6)
+    return {k: v[:3] for k, v in out.items()}
+
+
+def spearman(X, Y=None):
+    """列与列的 Spearman 相关（并列名次取平均）。有缺失请先按成对完整的样本处理，不在这里悄悄补值"""
+    def rank(V):
+        V = np.asarray(V, float); assert np.isfinite(V).all(), "有缺失值"
+        return np.column_stack([(np.searchsorted(s, v, "left") + np.searchsorted(s, v, "right") - 1) / 2 for v in V.T for s in [np.sort(v)]])
+    A = rank(X); B = A if Y is None else rank(Y); A, B = A - A.mean(0), B - B.mean(0)
+    return np.einsum("ij,ik->jk", A, B) / np.outer(np.sqrt((A ** 2).sum(0)), np.sqrt((B ** 2).sum(0)))
+
+
+def bh(p):
+    """Benjamini–Hochberg 校正，形状不变"""
+    v = np.asarray(p, float); f = v.ravel(); o = np.argsort(f); q = np.empty_like(f)
+    q[o] = np.minimum.accumulate((f[o] * len(f) / np.arange(1, len(f) + 1))[::-1])[::-1]
+    return np.minimum(q, 1).reshape(v.shape)
+
+
+def dendro(ax, merges, n, st, order):
+    """与热图同宽的树状图：叶子落在 0…n-1，高度 = 合并距离"""
+    pos = {k: (i, 0.) for i, k in enumerate(order)}
+    for new, (p, q, d) in enumerate(merges, n):
+        (a, ha), (b, hb) = pos[p], pos[q]; ax.plot([a, a, b, b], [ha, d, d, hb], color="black", lw=st["lw"], solid_joinstyle="miter", clip_on=False); pos[new] = ((a + b) / 2, d)
+    ax.set(xlim=(-.5, n - .5), ylim=(0, merges[-1][2] * 1.01)); ax.axis("off")
+
+
+def corr_heat(ax, R, names, st, q=None, marks=((.05, "+"), (.1, "#")), lim=1.0, order=None, ax_tree=None, side=None, ax_side=None, side_q=None, side_colors=("#AEDFF7", "#FFFFFF", "#8CC63F"), side_lim=.55, mark_size=None, grid="white"):
+    """相关矩阵：行列用同一个顺序（默认按聚类），对角线从左下到右上；颜色以 0 为中点且正负同一把尺；格内符号 = 校正后 q 值的档位，由 q 决定，不手填。
+    side = n×k 的外部变量相关，换一套色带、隔开放，避免被当成矩阵的一部分。返回 (顺序, 色带, 归一化, 侧栏色带, 侧栏归一化)"""
+    R = np.asarray(R, float); n = len(R); assert np.allclose(R, R.T, equal_nan=True), "相关矩阵不对称"
+    if order is None: order, merges = cluster(R)
+    else: merges = None
+    cmap, norm = ramp(*st["diverging"]), plt.Normalize(-lim, lim); sc, sn = ramp(*side_colors), plt.Normalize(-side_lim, side_lim)
+    def cells(a, M, Q, cm, nm):
+        for i in range(M.shape[0]):
+            for j in range(M.shape[1]):
+                ok = np.isfinite(M[i, j]); a.add_patch(plt.Rectangle((j - .5, i - .5), 1, 1, fc=cm(nm(M[i, j])) if ok else st["gray"], ec=grid, lw=st["lw"] * .8))
+                s = next((m for c, m in marks if Q is not None and ok and Q[i, j] <= c), "")
+                if s: a.text(j, i, s, fontsize=mark_size or st["font"], ha="center", va="center_baseline")
+        a.set(xlim=(-.5, M.shape[1] - .5), ylim=(-.5, M.shape[0] - .5)); a.tick_params(length=0, labelsize=st["font"])
+        for s in a.spines.values(): s.set_visible(False)
+    ix = np.ix_(order, order); cells(ax, R[ix], None if q is None else np.asarray(q)[ix], cmap, norm)
+    lab = [names[k] for k in order]; ax.set_yticks(range(n), lab); ax.set_xticks(range(n), lab, rotation=90)
+    if side is not None:
+        cells(ax_side, np.asarray(side)[order], None if side_q is None else np.asarray(side_q)[order], sc, sn); ax_side.set_yticks([])
+    if ax_tree is not None and merges: dendro(ax_tree, merges, n, st, order)
+    return order, cmap, norm, sc, sn
+
+
+def embed(ax, xy, cls, colors, st, size=1.5, frame="box", paths=(), grid=None, names=("PC1", "PC2"), seed=0, rest=None, head=9):
+    """降维散点。所有类别混在一起打乱次序再画，后画的类才不会整片盖住先画的；rest = 当背景的类，最先画。
+    frame="box"：PCA 一类坐标有量纲的，留刻度；frame="corner"：UMAP、t-SNE，坐标没有意义，不写刻度，只在左下角放短箭头。
+    paths = 轨迹折线（由轨迹分析给出，不手画方向），末端带箭头"""
+    xy, cls = np.asarray(xy, float), np.asarray(cls); o = np.random.default_rng(seed).permutation(len(xy))
+    assert set(np.unique(cls)) <= set(colors), "有类别没有配色"
+    if rest is not None: o = np.r_[o[cls[o] == rest], o[cls[o] != rest]]
+    if grid: ax.grid(color=grid, lw=st["lw"], which="both"); ax.set_axisbelow(True)
+    ax.scatter(*xy[o].T, s=size, c=[colors[k] for k in cls[o]], lw=0, zorder=2, rasterized=len(xy) > 20000)
+    for P in paths:
+        P = np.asarray(P, float); ax.plot(*P.T, color="black", lw=st["lw"], zorder=4, solid_joinstyle="round")
+        ax.annotate("", P[-1], P[-2], arrowprops=dict(arrowstyle="-|>", color="black", lw=st["lw"], mutation_scale=head, shrinkA=0, shrinkB=0), zorder=5)
+    if frame == "corner":
+        ax.set_xticks([]); ax.set_yticks([]); kw = dict(xycoords="axes fraction", textcoords="axes fraction", arrowprops=dict(arrowstyle="-|>", color="black", lw=st["lw"], mutation_scale=head, shrinkA=0, shrinkB=0))
+        for s in ax.spines.values(): s.set_visible(False)
+        ax.annotate("", (.28, 0), (0, 0), **kw); ax.annotate("", (0, .28), (0, 0), **kw)
+        ax.text(0, -.03, names[0], transform=ax.transAxes, fontsize=st["font"], va="top"); ax.text(-.03, 0, names[1], transform=ax.transAxes, fontsize=st["font"], rotation=90, ha="right", va="bottom")
+    else:
+        _frame(ax, {**st, "frame": "box"}); _labels(ax, st, *names)
+
+
 def _check():
+    u, I, lo, hi = cuminc_curve([1, 2, 2, 3, 4, 5], [1, 1, 0, 1, 0, 1]); t, s, *_ = km([1, 2, 2, 3, 4, 5], [1, 1, 0, 1, 0, 1])
+    assert np.allclose(I, 1 - s[1:])                                # 没有竞争事件时等于 1 − KM
+    _, I, *_ = cuminc_curve([1, 2, 3, 4], [1, 2, 1, 0]); assert np.allclose(I, [.25, .25, .5])      # 手算：1/4，竞争事件不增加，+ 1/2×1/2
+    rg = np.random.default_rng(0); T = rg.exponential(1, 4000); C = rg.uniform(0, 3, 4000); u, I, lo, hi = cuminc_curve(np.minimum(T, C), (T <= C) * 1)
+    n = np.array([(np.minimum(T, C) >= x).sum() for x in u]); g = (1 - I) * np.sqrt(np.cumsum(1 / (n * np.maximum(n - 1, 1)))); k = len(u) // 2     # Greenwood 标准误
+    q = 1.96 * g[k] / (I[k] * np.log(I[k])); assert np.allclose(sorted([I[k] ** np.exp(q), I[k] ** np.exp(-q)]), [lo[k], hi[k]], rtol=1e-3)
+    assert np.allclose(bh([.01, .04, .03, .005]), [.02, .04, .04, .02]) and np.isclose(spearman(np.c_[[1, 2, 3, 4], [1, 3, 2, 4]])[0, 1], .8)
     y = np.linspace(-20, 40, 6001); d, _ = kde(np.array([1, 2, 3, 5, 8, 13.]), y); assert abs(d.sum() * (y[1] - y[0]) - 1) < 1e-3
     assert intersections({"A": {1, 2, 3}, "B": {2, 3, 4}, "C": {3}}) == {("A",): 1, ("A", "B"): 1, ("A", "B", "C"): 1, ("B",): 1}
     assert np.isclose(polygon_area([(0, 0), (4, 0), (4, 3), (0, 3)]), 12)
@@ -469,6 +581,20 @@ def demo_dist(folder, name):
     c.export(Path(folder) / f"charts_dist_{name}", "模拟数据")
 
 
+def demo_cohort(folder, name):
+    """累积发生率、相关矩阵、降维散点：换一套与原论文无关的数据"""
+    from pathlib import Path
+    st = style(name, font=6); rng = np.random.default_rng(8); c = Canvas((0, 0, 1600, 1250)); p = st["palette"]; g = {}
+    for k, h, m in (("RT + drug", .05, 900), ("RT", .03, 900), ("Surgery", .012, 900)):
+        t = rng.exponential(1 / h, m); d = rng.exponential(60, m); q = rng.uniform(5, 15, m); s = np.minimum(np.minimum(t, d), q); g[k] = (s, np.where(s == t, 1, np.where(s == d, 2, 0)))
+    r = cuminc(c.ax(130, 60, 620, 500), g, st, per=100, end=12, band=("Surgery",)); assert r["RT + drug"][0] > r["Surgery"][0]
+    z = rng.normal(0, 1, (70, 3)); X = np.repeat(z, 4, 1) + rng.normal(0, .8, (70, 12)); X[:, 8:] *= -1; X[:, 8] *= -1; R = spearman(X); P = np.array([[0 if i == j else np.exp(-.5 * 67 * np.arctanh(R[i, j]) ** 2) for j in range(12)] for i in range(12)])
+    corr_heat(c.ax(1000, 140, 1420, 560), R, [f"Marker {i + 1}" for i in range(12)], st, q=bh(P), ax_tree=c.ax(1000, 60, 1420, 130), side=R[:, :2], ax_side=c.ax(1440, 140, 1510, 560))
+    lab = np.repeat(["Basal", "Spinous", "Fibroblast", "Immune"], 300); mu = np.repeat([[0, 0], [3, 1], [-4, 4], [4, 6]], 300, 0); xy = mu + rng.normal(0, 1, mu.shape); col = dict(zip(["Basal", "Spinous", "Fibroblast", "Immune"], p))
+    embed(c.ax(130, 760, 600, 1180), xy, lab, col, st, 3, "corner", names=("UMAP1", "UMAP2")); embed(c.ax(1000, 760, 1500, 1160), xy, lab, col, st, 3, paths=[[(0, 0), (1.5, .8), (3, 1)]], grid="#EBEBEB")
+    c.export(Path(folder) / f"charts_cohort_{name}", "模拟数据")
+
+
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "charts_demo"
-    demo(out); [g(out, n) for n in ("prism", "boxed", "soft") for g in (demo_more, demo_dist)]
+    demo(out); [g(out, n) for n in ("prism", "boxed", "soft") for g in (demo_more, demo_dist, demo_cohort)]
